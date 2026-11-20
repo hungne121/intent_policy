@@ -31,8 +31,18 @@ class Expert(BaseExpert):
     safe_switch_lift = False  # 30/QĐ-HL pilot: lift straight up before moving sideways after an unattached re-selection
 
     def set_phase(self, phase, **kw):
+        if phase == 'close':
+            self._close_t0 = self.ep.tick          # first closing command (the policy 'hold' of the failure analysis counts from here)
+        elif phase not in ('inject_close',):
+            self._prev_close_t0 = getattr(self, '_close_t0', None) if self.phase == 'close' else None
         self.phase = phase; self.stage_start = self.ep.tick
         self.ep.event('phase', phase=phase, item=self.selected, **kw)
+
+    def inject_remaining_ticks(self):
+        """Injected hold counted from the first closing command: ticks already spent closing are subtracted (min 1 tick)."""
+        t0 = getattr(self, '_close_t0', None)
+        spent = 0 if (t0 is None or self.phase != 'close') else self.ep.tick - t0
+        return max(1, self.inject_hold_ticks - spent)
 
     def wrong_neighbour(self, current, true_target, old):
         others = [c for c in CAKES if c not in (true_target, old)]
@@ -102,7 +112,8 @@ class Expert(BaseExpert):
                     elif ep.attached_name() is None and self.phase in ('wait_hand_clear', 'approach', 'descend', 'close'):
                         hold_goal = np.r_[ep.tcp()[:2], .78]
                         if self.inject == 's1_close_at_first_target' and not getattr(self, '_s1_done', False):
-                            self._s1_done = True; ep.event('injected_close_after_switch', ticks=self.inject_hold_ticks)
+                            self._s1_done = True; self._inject_ticks = self.inject_remaining_ticks()
+                            ep.event('injected_close_after_switch', ticks=self._inject_ticks)
                             self.set_phase('inject_close')
                         else:
                             self.set_phase('hold_switch')
@@ -112,7 +123,8 @@ class Expert(BaseExpert):
             new_cue = None
             if switch_pending and last_confirmation not in (None, self.selected) and confirm_t.get(last_confirmation, -1.) >= t_switch:
                 new_cue = last_confirmation
-            if switch_pending and new_cue is not None and self.phase in ('hold_switch', 'wait_new_cue'):
+            lifted = (not self.safe_switch_lift) or self.phase == 'wait_new_cue' or ep.tcp()[2] > .74   # 30/QĐ-HL: lift before the new cue is applied
+            if switch_pending and new_cue is not None and self.phase in ('hold_switch', 'wait_new_cue') and lifted:
                 old = self.selected; self.selected = new_cue
                 if self.inject == 's2_wrong_neighbour' and not getattr(self, '_s2_done', False):
                     self.selected = self.wrong_neighbour(current, new_cue, old)
@@ -128,8 +140,8 @@ class Expert(BaseExpert):
                 if ep.attached_name() is not None:
                     pending = decided; self.set_phase('return_above', new=pending)
                 elif self.inject == 's1_close_at_first_target' and not getattr(self, '_s1_done', False):
-                    self._s1_done = True; self._after_inject = (decided, self.selected)
-                    ep.event('injected_close_after_switch', ticks=self.inject_hold_ticks); self.set_phase('inject_close')
+                    self._s1_done = True; self._after_inject = (decided, self.selected); self._inject_ticks = self.inject_remaining_ticks()
+                    ep.event('injected_close_after_switch', ticks=self._inject_ticks); self.set_phase('inject_close')
                 else:
                     old = self.selected; self.selected = decided
                     if self.inject == 's2_wrong_neighbour' and not getattr(self, '_s2_done', False):
@@ -171,7 +183,7 @@ class Expert(BaseExpert):
                     clear_samples = 0; self.set_phase('wait_hand_clear')
             elif self.phase == 'inject_close':
                 cmd = ep.hold(GRIP_CLOSED)
-                if ep.tick - self.stage_start + 1 >= self.inject_hold_ticks:
+                if ep.tick - self.stage_start + 1 >= getattr(self, '_inject_ticks', self.inject_hold_ticks):
                     self.set_phase('inject_open' if self.safe_switch_lift else 'inject_resume')
             elif self.phase == 'inject_open':      # open in place before any motion (the cake is partly squeezed)
                 cmd = ep.hold(GRIP_OPEN)
