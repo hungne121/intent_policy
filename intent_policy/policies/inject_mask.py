@@ -46,3 +46,23 @@ def chunk_mask(full_mask: np.ndarray, full_ep: np.ndarray, index: np.ndarray, ch
     index = np.asarray(index).reshape(-1)
     rows = np.minimum(index[:, None] + np.arange(chunk)[None], len(full_mask) - 1)
     return full_mask[rows] & (full_ep[rows] == full_ep[index][:, None])
+
+
+def build_frame_masks(ds, ep_meta: dict) -> tuple[np.ndarray, np.ndarray]:
+    """(frame mask, episode id) indexed by the LeRobot dataset row `index`, from the sidecar events (train_policy and the e2e check)."""
+    c = ds.hf_dataset.with_format('numpy', columns=['index', 'episode_index', 'timestamp'])
+    idx, epi, ts = (np.asarray(c[k]).reshape(-1) for k in ('index', 'episode_index', 'timestamp'))
+    fm = np.zeros(int(idx.max()) + 1, bool)
+    fe = np.full(int(idx.max()) + 1, -1)
+    fm[idx] = frame_mask(epi, ts, ep_meta)
+    fe[idx] = epi
+    return fm, fe
+
+
+def apply_chunk_mask(batch: dict, inj: tuple[np.ndarray, np.ndarray], midx, chunk: int) -> dict:
+    """OR the injected-error chunk mask into batch['action_is_pad'] (B, chunk)."""
+    import torch
+    cm = torch.as_tensor(chunk_mask(inj[0], inj[1], np.asarray(midx.numpy() if hasattr(midx, 'numpy') else midx), chunk),
+                         device=batch['action_is_pad'].device)
+    batch['action_is_pad'] = batch['action_is_pad'] | cm
+    return batch

@@ -194,22 +194,17 @@ def main():
     # 32/QĐ-HL: actions of deliberately injected errors never enter the loss (config train.mask_injected, default off)
     inj = {}
     if tr.get('mask_injected'):
-        from intent_policy.policies.inject_mask import frame_mask
+        from intent_policy.policies.inject_mask import build_frame_masks
         for nm, ds, em in (('train', train_ds, tr_meta), ('val', val_ds, va_meta)):
             if ds is None:
                 continue
-            c = ds.hf_dataset.with_format('numpy', columns=['index', 'episode_index', 'timestamp'])
-            idx, epi, ts = (np.asarray(c[k]).reshape(-1) for k in ('index', 'episode_index', 'timestamp'))
-            fm = np.zeros(int(idx.max()) + 1, bool); fe = np.full(int(idx.max()) + 1, -1)
-            fm[idx] = frame_mask(epi, ts, em); fe[idx] = epi
-            inj[nm] = (fm, fe)
-            print(f'injected-error frames {nm}: {int(fm.sum())} of {len(fm)}', flush=True)
+            inj[nm] = build_frame_masks(ds, em)
+            print(f'injected-error frames {nm}: {int(inj[nm][0].sum())} of {len(inj[nm][0])}', flush=True)
 
     def mask_injected(b, nm, midx):
         if nm in inj:
-            from intent_policy.policies.inject_mask import chunk_mask
-            cm = torch.as_tensor(chunk_mask(inj[nm][0], inj[nm][1], midx.numpy(), cfg.chunk_size), device=b['action_is_pad'].device)
-            b['action_is_pad'] = b['action_is_pad'] | cm
+            from intent_policy.policies.inject_mask import apply_chunk_mask
+            b = apply_chunk_mask(b, inj[nm], midx, cfg.chunk_size)
         return b
     stats = meta.stats
     fstats = None
