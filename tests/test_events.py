@@ -15,6 +15,8 @@ TEXT_KEYS = {'version', 'reason', 'objects', 'hand_geom_words', 'robot_finger_bo
 def _walk(x, key=None):
     if isinstance(x, dict):
         for k, v in x.items():
+            if k == 'changelog':                       # documentation of the detector versions (text), not parameters
+                continue
             yield from _walk(v, k)
     elif isinstance(x, list) and key not in TEXT_KEYS:
         for v in x:

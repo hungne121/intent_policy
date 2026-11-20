@@ -3,7 +3,7 @@
 version: hrc-events-1.2
 changelog:
   - version: hrc-events-1.2
-    date: "2026-11-19 03:2x"
+    date: "2026-11-19"
     decision: "15/QĐ-KT A (C4 detector 1.2); spec docs/reports/DETECTOR_1_2_2026-11-19.md"
     published: "before any model is scored with it (15/QĐ-KT A8: never mix 1.1 and 1.2 results)"
     changes:
@@ -18,7 +18,7 @@ changelog:
         go, the robot holding nothing"
       - "all other tasks: unchanged"
   - version: hrc-events-1.1
-    date: "2026-11-18 22:5x"
+    date: "2026-11-18"
     decision: 12/QĐ-KT A1-A4
     changes: ["I1 robot_prepared, C2 brush_presented, C4 part_on_palm, W2/W3 robot_claims: tolerances from geometry +
       task semantics (1.0: expert precision); I2/I3 cues; verified distances"]
