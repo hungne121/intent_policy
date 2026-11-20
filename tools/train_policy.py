@@ -201,10 +201,14 @@ def main():
             inj[nm] = build_frame_masks(ds, em)
             print(f'injected-error frames {nm}: {int(inj[nm][0].sum())} of {len(inj[nm][0])}', flush=True)
 
+    inj_stat = {}
+
     def mask_injected(b, nm, midx):
         if nm in inj:
             from intent_policy.policies.inject_mask import apply_chunk_mask
+            before = b['action_is_pad'].clone()
             b = apply_chunk_mask(b, inj[nm], midx, cfg.chunk_size)
+            inj_stat['frac'] = float((b['action_is_pad'] & ~before).float().mean())     # share of chunk steps newly masked (log)
         return b
     stats = meta.stats
     fstats = None
@@ -372,6 +376,8 @@ def main():
                 b['decision_mask'] = masks['train'][midx].to(a.device)
             with torch.autocast('cuda', dtype=torch.float16, enabled=tr['amp']):
                 loss, info = policy.forward(b)
+            if inj:
+                info['inj_masked_frac'] = inj_stat.get('frac', 0.0)
             groups.add(eps, policy.per_sample_l1(b).detach().float().cpu())
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()

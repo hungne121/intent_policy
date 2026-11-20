@@ -1,0 +1,14 @@
+# Smoke test of the injected-error mask inside tools/train_policy (36/QĐ-HL 5): a few steps, laptop. Not a training recipe.
+steps: 40
+batch_size: 8
+num_workers: 2
+seed: 1000
+amp: false
+grad_clip_norm: 10.0
+log_every: 10
+val_every: 40
+val_max_batches: 3
+save_every: 1000
+sampling: uniform
+group_weights: null
+mask_injected: true
