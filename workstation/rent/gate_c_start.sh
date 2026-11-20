@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Container start command of the gate-C pod (37/QĐ-HL). Pod env: HF_TOKEN (private repos), TAG (run tag). Downloads the code package
 # from the private HF model repo, then runs the autonomous runner; when it returns the container exits and the pod is EXITED.
-set -x
+set +x
 mkdir -p /workspace/hrc && cd /workspace
 python3 -m pip install -q --break-system-packages huggingface_hub
 python3 - <<'PY'
