@@ -279,8 +279,10 @@ class HRIACTPolicy(ACTPolicy):
         valid = (~batch['action_is_pad']).unsqueeze(-1).to(err.dtype)
         a = (err * valid).sum((1, 2))                                              # (B,)
         w = 1.0 + alpha * batch['decision_mask'].reshape(-1).to(err.dtype)
+        has = (valid.sum((1, 2)) > 0).to(err.dtype)          # 35/QĐ-HL A4: a sample whose every step is masked (injected-error
+        w = w * has                                           # mask) carries no loss, so it must not weigh in the normaliser either
         n_valid = (valid.sum() * err.shape[-1]).clamp_min(1)
-        l1 = (w * a).sum() / w.sum() * (len(a) / n_valid)
+        l1 = (w * a).sum() / w.sum().clamp_min(1e-8) * (has.sum().clamp_min(1) / n_valid)
         plain = a.sum() / n_valid
         info = {'l1_loss': plain.item(), 'weighted_l1_loss': l1.item(), 'decision_frac': batch['decision_mask'].float().mean().item()}
         loss = l1
