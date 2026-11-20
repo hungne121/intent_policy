@@ -4,7 +4,8 @@ A corrective episode contains a short segment where the expert deliberately does
 is applied, commits to a wrong neighbour, lifts before the grasp attached). The policy must learn the recovery from the
 states that follow, never the error itself. Events (episode sidecar `events`, never the policy input):
     start: injected_close_after_switch (S1) | injected_wrong_commit (S2) | injected_early_lift (I2)
-    end:   inject_end (kind s1 / s2 / i2)
+    end:   inject_end (kind s1 / s2 / i2); fallback when the expert recovers through the ordinary change-of-mind path (S2 wrong
+           first commit, no `wrong_cake_attached`): the first phase `return_above` after the start (the undo of the wrong grasp)
 Window = [t_start, t_end] (seconds). A start without an end masks until the episode end (conservative).
 Chunk rule: action step k of the chunk of frame f is masked iff frame f + k lies in a window (same episode).
 """
@@ -12,6 +13,7 @@ import numpy as np
 
 START = ('injected_close_after_switch', 'injected_wrong_commit', 'injected_early_lift')
 END = 'inject_end'
+FALLBACK_END_PHASES = ('return_above',)
 
 
 def injected_windows(meta: dict, t_end: float = float('inf')) -> list[tuple[float, float]]:
@@ -19,7 +21,7 @@ def injected_windows(meta: dict, t_end: float = float('inf')) -> list[tuple[floa
     for ev in sorted(meta.get('events', []), key=lambda e: float(e['t'])):
         if ev['event'] in START and open_t is None:
             open_t = float(ev['t'])
-        elif ev['event'] == END and open_t is not None:
+        elif open_t is not None and (ev['event'] == END or (ev['event'] == 'phase' and ev.get('phase') in FALLBACK_END_PHASES)):
             out.append((open_t, float(ev['t']))); open_t = None
     if open_t is not None:
         out.append((open_t, t_end))

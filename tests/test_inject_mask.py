@@ -34,3 +34,10 @@ def test_frame_before_window_keeps_its_unmasked_steps():
     cm = chunk_mask(fm, epi, np.array([0, 25]), 10)
     assert not cm[0].any()                  # window is beyond this chunk
     assert not cm[1].any()                  # recovery frames after the window are trained
+
+
+def test_fallback_end_is_return_above_phase():
+    m = dict(events=[ev('injected_wrong_commit', 2.0), ev('phase', 3.0, phase='close'), ev('phase', 3.5, phase='return_above')])
+    assert injected_windows(m, 9.0) == [(2.0, 3.5)]
+    m2 = dict(events=[ev('phase', 1.0, phase='return_above'), ev('injected_wrong_commit', 2.0)])     # return_above BEFORE the start: ignored
+    assert injected_windows(m2, 9.0) == [(2.0, 9.0)]
