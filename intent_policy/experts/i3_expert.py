@@ -158,6 +158,7 @@ class Expert(BaseExpert):
             if (getattr(self, '_s2_recover', False) and self.selected is not None and ep.attached_name() == self.selected
                     and last_confirmation not in (None, self.selected) and self.phase in ('lift', 'move_plate')):
                 self._s2_recover = False; pending = last_confirmation
+                ep.event('inject_end', kind='s2')       # 32/QĐ-HL: wrong approach/grasp ends, return is the recovery
                 ep.event('wrong_cake_attached', held=self.selected, last_pointed=last_confirmation); self.set_phase('return_above', new=pending)
             if self.phase == 'wait_hand_clear':
                 clear_samples = clear_samples + 1 if np.linalg.norm(wrist - current[self.selected]) > .22 else 0
@@ -184,6 +185,7 @@ class Expert(BaseExpert):
             elif self.phase == 'inject_close':
                 cmd = ep.hold(GRIP_CLOSED)
                 if ep.tick - self.stage_start + 1 >= getattr(self, '_inject_ticks', self.inject_hold_ticks):
+                    ep.event('inject_end', kind='s1')    # 32/QĐ-HL: the deliberate error ends here, the opening is the recovery
                     self.set_phase('inject_open' if self.safe_switch_lift else 'inject_resume')
             elif self.phase == 'inject_open':      # open in place before any motion (the cake is partly squeezed)
                 cmd = ep.hold(GRIP_OPEN)

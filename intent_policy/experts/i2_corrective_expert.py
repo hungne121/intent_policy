@@ -52,6 +52,7 @@ def make(variant):
                 for _ in range(int(round(self.early_hold / DT))):
                     self.observe(); yield ep.hold(GRIP_CLOSED)
                 yield from self.goto(np.r_[src[:2], CFG['perturb_lift_z']], 'injected_early_lift', GRIP_CLOSED)
+                ep.event('inject_end', kind='i2')       # 32/QĐ-HL: premature lift ends; detection + reopening is the recovery
                 while not self.attached() and self.attempts < CFG['max_attempts']:
                     self.attempts += 1
                     ep.event('grasp_not_attached', attempt=self.attempts)

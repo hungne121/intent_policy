@@ -74,6 +74,8 @@ def main():
     p.add_argument('--fault-types', nargs='*', default=None, help='N5 only; default: all three')
     p.add_argument('--split', choices=list(CFG['splits']), required=True)
     p.add_argument('--n-seeds', type=int, required=True)
+    p.add_argument('--corrective', default=None, help='32/QĐ-HL: cell of configs/hrc/corrective_collection.yaml (task, variant and expert from the cell; forecast mode, no N1 variation)')
+    p.add_argument('--rest-lean-free', action='store_true', help='29/QĐ-HL: human rest pose without waist lean (default off)')
     p.add_argument('--first-seed', type=int, default=None)
     p.add_argument('--root', type=Path, default=ROOT / CFG['datasets']['root'])
     p.add_argument('--review-video', action='store_true', help='also write the review-camera video (collection.yaml review_camera) per episode')
@@ -97,6 +99,10 @@ def main():
     modes = a.modes or grp['modes']
     faults = [None] if a.group != 'N5' else (a.fault_types or grp['fault_types'])
     use_variation = grp.get('variation', True)
+    cell = None
+    if a.corrective:
+        cell = yaml.safe_load((ROOT / 'configs/hrc/corrective_collection.yaml').read_text())['cells'][a.corrective]
+        a.tasks, a.variants, modes, use_variation = [cell['task']], [cell['scene_variant']], ['forecast'], False
     ds = CFG['datasets']
     recorders = {m: LeRobotRecorder(a.root / ds[m], f'local/{ds[m]}', CFG['fps'], CFG['cameras'], CFG['image_hw'],
                                     CFG['robot_type']) for m in modes}
@@ -120,7 +126,7 @@ def main():
                         spec = None if fault_type is None else sample_fault(fault_type, seed, fault_cfg)
                         for mode in modes:
                             tag = '' if fault_type is None else f'-{fault_type}'
-                            eid = f'{a.group}-{task}-{variant}{tag}-{seed}-{mode}'
+                            eid = f'{a.group}-{task}-{variant}{tag}-{seed}-{mode}' if cell is None else f'{a.group}-{a.corrective}-{seed}-{mode}'
                             if eid in done[mode] or eid in done_rejected:
                                 continue
                             rec = recorders[mode]
@@ -128,14 +134,15 @@ def main():
                             t0 = time.time()
                             s = run_episode(task, mode, seed, predictor, out=out, recorder=rec, review=a.review_video,
                                             variant=variant, variation=variation, fault=spec,
-                                            name_suffix=f'{a.group}_{seed}_' + ('' if fault_type is None else fault_type + '_'))
+                                            name_suffix=f'{a.group}_{seed}_' + ('' if fault_type is None else fault_type + '_'),
+                                            corrective=cell, rest_lean_free=a.rest_lean_free)
                             arrays = s.pop('_arrays', None)
                             grade, reasons = classify(s, rec.frames, round(s['duration_s'] * CFG['fps']),
                                                       CFG.get('quality', {}).get('review_allowed_contacts', False))
                             ok = grade == 'A'
                             fault = s.get('fault') or {}
                             meta = jsonable({
-                                'episode_id': eid, 'group': a.group, 'task_name': task, 'task_variant': variant,
+                                'episode_id': eid, 'group': a.group, 'task_name': task, 'task_variant': variant, 'corrective_cell': a.corrective, 'rest_lean_free': a.rest_lean_free,
                                 'task': task, 'variant': variant, 'mode': mode, 'source_sha256': source_digest,
                                 'contact_classes': s.get('contact_classes', {}),
                                 'expert_mode': mode, 'seed': seed, 'split': a.split, 'success': s['success'],

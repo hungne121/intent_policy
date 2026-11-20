@@ -1,0 +1,11 @@
+# Corrective collection cells (32/QĐ-HL; 28/QĐ-HL). Each cell = one corrective expert on one task variant.
+# `kind` selects the builder in intent_policy/experts/corrective.py; `spec` is the key in configs/hrc/{i2,i3}_corrective.yaml.
+# accept_grasp_sequence: S2 wrongly grasps a neighbour on purpose, so the v1 grasp-sequence rule would reject a correct recovery;
+#   such an episode is accepted when the ONLY failure reason is the grasp-sequence one (corrective_ok); success_v1 is recorded.
+cells:
+  i2_recover:       {task: I2, kind: i2, spec: recover,            scene_variant: nominal}
+  i2_dwell:         {task: I2, kind: i2, spec: nominal_dwell,      scene_variant: nominal}
+  i3_fixed_before:  {task: I3, kind: i3, spec: fixed,              scene_variant: switch_before_commit}
+  i3_s1_before:     {task: I3, kind: i3, spec: s1_fixed,           scene_variant: switch_before_commit}
+  i3_s1_after:      {task: I3, kind: i3, spec: s1_fixed,           scene_variant: switch_after_commit}
+  i3_s2_before:     {task: I3, kind: i3, spec: s2_fixed,           scene_variant: switch_before_commit, accept_grasp_sequence: true}

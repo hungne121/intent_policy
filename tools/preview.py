@@ -23,7 +23,7 @@ def variants(task):
 
 
 def run_episode(task, mode, seed, predictor, out=None, recorder=None, review=True, variant='nominal',
-                variation=None, fault=None, name_suffix=''):
+                variation=None, fault=None, name_suffix='', corrective=None, rest_lean_free=False):
     """One rollout. `variation`: N1 spec (shared/variation.py) or None; `fault`: N5 FaultSpec or None (59/QĐ-DL)."""
     sc = scenario(task)
     scene, positions, xml, info = sc.build(seed, variant) if hasattr(sc, 'VARIANTS') else sc.build(seed)
@@ -31,13 +31,19 @@ def run_episode(task, mode, seed, predictor, out=None, recorder=None, review=Tru
     if fault is not None:
         from intent_policy.shared.forecast_fault import FaultInjector
         injector = FaultInjector(fault, CFG['n5'])
+    if rest_lean_free:                                  # 29/QĐ-HL (off by default = collected-data behaviour)
+        scene['human']['rest_lean_free'] = True
     ep = Episode(task, mode, seed, scene, positions, xml, predictor, out=out if review else None,
                  max_ticks=sc.MAX_TICKS, review_camera=CFG['review_camera'], review_hw=CFG['review_hw'],
                  recorder=recorder, variant=info.get('variant', 'nominal'), injector=injector, variation=variation,
                  name_suffix=name_suffix)
     if recorder is not None:
         recorder.start_episode(ep)
-    expert = expert_class(task)(ep)
+    if corrective is not None:                          # 32/QĐ-HL: corrective expert of configs/hrc/corrective_collection.yaml
+        from intent_policy.experts.corrective import build
+        expert = build(corrective, ep, seed)
+    else:
+        expert = expert_class(task)(ep)
     ep.event('task_active', **{k + '_evaluator_only': v for k, v in info.items() if k != 'variant'})
     human = sc.human(ep, info)
     if variation:
@@ -46,8 +52,14 @@ def run_episode(task, mode, seed, predictor, out=None, recorder=None, review=Tru
         human = timed_human(human, variation, ep.variation_log['human'])
     ep.run(human, expert.run(), done=lambda: sc.human_done(ep))
     ok, reason = expert.success()
+    success_v1 = None
     if ok and hasattr(sc, 'check'):                 # evaluator-only predicate using the human plan
         ok, reason = sc.check(ep, info)
+        success_v1 = bool(ok)
+        if corrective and corrective.get('accept_grasp_sequence') and not ok:
+            from intent_policy.experts.corrective import only_grasp_sequence
+            if only_grasp_sequence(reason):             # intentional wrong grasp: corrective_ok (32/QĐ-HL)
+                ok, reason = True, None
     if ep.stalled:
         ok, reason = False, 'motion_stalled'
     elif ep.human_failed:
@@ -55,7 +67,8 @@ def run_episode(task, mode, seed, predictor, out=None, recorder=None, review=Tru
     elif not ok and ep.tick >= ep.max_ticks:
         reason = 'time_limit'
     return ep.finish(ok, reason, {'reading': expert.reading, **expert.extra(),
-                                 'human_plan_evaluator_only': {k: v for k, v in info.items()}})
+                                 'human_plan_evaluator_only': {k: v for k, v in info.items()},
+                                 **({'corrective_success_v1': success_v1} if corrective else {})})
 
 
 def main():

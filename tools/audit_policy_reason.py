@@ -34,6 +34,14 @@ def _step(self, action):
         att = ep.attached_name()
         row = dict(t=round(ep.tick * 0.05, 2), tcp=[round(float(x), 4) for x in ep.tcp()], grip=round(float(ep.env.data.qpos[ep.env.gid]), 4),
                    att=att, pos={k: [round(float(x), 4) for x in ep.pos(k)] for k in ep.positions})
+        if self.task == 'C2':     # 32/QĐ-HL: dust marks left per object (owner = nearest spot, events.py c2_area_clean), human phase
+            from intent_policy.scenarios.c2 import SPOTS
+            from intent_policy.shared.episode import dirt_geoms
+            sp = [(o, np.asarray(q)) for o, qq in SPOTS.items() for q in qq]; left = {'cup': 0, 'clock': 0}
+            for g in dirt_geoms(ep.m):
+                if ep.m.geom_rgba[g, 3] > 0:
+                    left[min(sp, key=lambda os: np.linalg.norm(ep.m.geom_pos[g, :2] - os[1]))[0]] += 1
+            row['dust'] = left; row['human_phase'] = ep.human_phase
         TICKS.setdefault((self.task, self.variant, ep.seed), []).append(row)
     except Exception:
         pass

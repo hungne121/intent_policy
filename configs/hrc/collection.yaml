@@ -42,6 +42,10 @@ groups:
       C4: [switch_before_commit, switch_after_commit]
     modes: [observed, forecast]
     variation: false                  # 62/QĐ-DL: debug change of mind without N1 variation first, then re-enable per factor
+  CORR:                               # 32/QĐ-HL corrective cells (configs/hrc/corrective_collection.yaml); use with --corrective
+    variants: {default: []}
+    modes: [forecast]
+    variation: false
   PREVIEW:                            # the exact 17/11 preview cases, no generic variation (regression check)
     variants: {default: all}
     modes: [observed, forecast]
