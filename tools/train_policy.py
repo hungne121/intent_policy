@@ -78,15 +78,33 @@ def build_config(policy_yaml: dict, meta, device: str):
                         push_to_hub=False, **kwargs)
 
 
-def frame_weights(ep_index: np.ndarray, ep_meta: dict, mode: str, group_weights: dict | None) -> np.ndarray:
-    """Per-frame sampling weights; task_balanced: each task's frames sum to the same total (03/TTr-HL #3)."""
+def frame_weights(ep_index: np.ndarray, ep_meta: dict, mode: str, group_weights: dict | None, mix: dict | None = None) -> np.ndarray:
+    """Per-frame sampling weights; task_balanced: each task's frames sum to the same total (03/TTr-HL #3).
+    mode 'mix' (37/QĐ-HL, fine-tune E0-E2m): frames of the group `mix.new_group` get total mass `mix.new_fraction`, split equally
+    between their `corrective_cell`s (uniform within a cell); every other frame is task_balanced and gets the rest. Without new
+    frames (E0) it is plain task_balanced."""
     task = np.array([ep_meta[int(e)]['task_name'] for e in ep_index])
     w = np.ones(len(ep_index))
-    if mode == 'task_balanced':
+    new = np.zeros(len(ep_index), bool)
+    if mode == 'mix':
+        new = np.array([ep_meta[int(e)]['group'] for e in ep_index]) == mix['new_group']
+    if mode in ('task_balanced', 'mix'):
         for t in np.unique(task):
-            w[task == t] = 1.0 / (task == t).sum()
+            m = (task == t) & ~new                       # mix: the original frames only
+            if m.any():
+                w[m] = 1.0 / m.sum()
     elif mode != 'uniform':
         raise ValueError(f'sampling {mode!r}')
+    if mode == 'mix':
+        w = np.where(new, 0.0, w)
+        if new.any():
+            f = float(mix['new_fraction'])
+            w = w / w.sum() * (1.0 - f)
+            cell = np.array([str(ep_meta[int(e)].get('corrective_cell')) for e in ep_index])
+            cells = np.unique(cell[new])
+            for c in cells:
+                m = new & (cell == c)
+                w[m] = f / len(cells) / m.sum()
     if group_weights:
         g = np.array([ep_meta[int(e)]['group'] for e in ep_index])
         w *= np.array([float(group_weights.get(x, 1.0)) for x in g])
@@ -130,6 +148,8 @@ def main():
     p.add_argument('--amp', action=argparse.BooleanOptionalAction, default=None)
     p.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     p.add_argument('--video-backend', default=None, help='torchcodec | pyav (LeRobot default if unset)')
+    p.add_argument('--init-from', type=Path, default=None, help='37/QĐ-HL fine-tune: pretrained_model folder; weights, normalisation and forecast statistics are those of the checkpoint (not recomputed)')
+    p.add_argument('--lr', type=float, default=None, help='fine-tune learning rate; the backbone lr keeps the recipe ratio (0.1)')
     p.add_argument('--resume', action='store_true', help='continue from the newest numbered checkpoint in --output-dir')
     a = p.parse_args()
 
@@ -165,7 +185,7 @@ def main():
         raise SystemExit(f'validation lacks training tasks: {sorted(missing_val)}')
 
     ep_col = np.asarray(train_ds.hf_dataset.with_format('numpy', columns=['episode_index'])['episode_index'])
-    weights = frame_weights(ep_col, tr_meta, tr['sampling'], tr.get('group_weights'))
+    weights = frame_weights(ep_col, tr_meta, tr['sampling'], tr.get('group_weights'), tr.get('mix'))
     gen = torch.Generator().manual_seed(seed)
     sampler = torch.utils.data.WeightedRandomSampler(torch.as_tensor(weights, dtype=torch.double), len(train_ds),
                                                      replacement=True, generator=gen)
@@ -212,15 +232,27 @@ def main():
         return b
     stats = meta.stats
     fstats = None
-    if cfg.use_forecast:
-        cols = train_ds.hf_dataset.with_format('numpy', columns=[cfg.forecast_key, cfg.forecast_valid_key])
-        mu, sd = forecast_position_stats(np.asarray(cols[cfg.forecast_key]), np.asarray(cols[cfg.forecast_valid_key]))
-        qm = np.asarray(stats['observation.state']['mean'], np.float64)[:6]
-        qs = np.asarray(stats['observation.state']['std'], np.float64)[:6]
-        policy.set_forecast_stats(mu, sd, qm, qs)
-        fstats = dict(pos_mean=mu.tolist(), pos_std=sd.tolist(), q_mean=qm.tolist(), q_std=qs.tolist(),
-                      source='valid forecasts of the train split (all horizons, joints); qpos = train stats.json')
-    preprocessor, postprocessor = make_hri_act_pre_post_processors(cfg, dataset_stats=stats)
+    if a.init_from:
+        from safetensors.torch import load_file
+        from lerobot.policies import make_pre_post_processors
+        policy.load_state_dict(load_file(a.init_from / 'model.safetensors'), strict=True)
+        if cfg.use_forecast:
+            fe = policy.forecast_encoder
+            fstats = dict(pos_mean=fe.pos_mean.tolist(), pos_std=fe.pos_std.tolist(), q_mean=fe.q_mean.tolist(), q_std=fe.q_std.tolist(),
+                          source=f'loaded with the weights of {a.init_from} (not recomputed)')
+        preprocessor, postprocessor = make_pre_post_processors(cfg, pretrained_path=str(a.init_from),
+                                                               preprocessor_overrides={'device_processor': {'device': a.device}})
+        print(f'init from {a.init_from}: weights, normalisation and forecast statistics of the checkpoint', flush=True)
+    else:
+        if cfg.use_forecast:
+            cols = train_ds.hf_dataset.with_format('numpy', columns=[cfg.forecast_key, cfg.forecast_valid_key])
+            mu, sd = forecast_position_stats(np.asarray(cols[cfg.forecast_key]), np.asarray(cols[cfg.forecast_valid_key]))
+            qm = np.asarray(stats['observation.state']['mean'], np.float64)[:6]
+            qs = np.asarray(stats['observation.state']['std'], np.float64)[:6]
+            policy.set_forecast_stats(mu, sd, qm, qs)
+            fstats = dict(pos_mean=mu.tolist(), pos_std=sd.tolist(), q_mean=qm.tolist(), q_std=qs.tolist(),
+                          source='valid forecasts of the train split (all horizons, joints); qpos = train stats.json')
+        preprocessor, postprocessor = make_hri_act_pre_post_processors(cfg, dataset_stats=stats)
     if a.diag_every and diag_cfg:
         diag_cfg['every_steps'] = a.diag_every
     diag_batch = diag_perm = None
@@ -236,6 +268,9 @@ def main():
         _default_decoder_cache.clear()      # no open video handle may be inherited by the forked DataLoader workers
         diag_batch = {k: (v.to(a.device) if torch.is_tensor(v) else v) for k, v in diag_batch.items()}
         diag_perm = torch.roll(torch.arange(len(pick)), len(pick) // 2).to(a.device)    # a different frame (other half)
+    if a.lr:
+        cfg.optimizer_lr_backbone = a.lr * cfg.optimizer_lr_backbone / cfg.optimizer_lr
+        cfg.optimizer_lr = a.lr
     opt_cfg = cfg.get_optimizer_preset()
     optimizer = opt_cfg.build(policy.get_optim_params())
     clip = float(tr.get('grad_clip_norm', opt_cfg.grad_clip_norm))
@@ -277,7 +312,7 @@ def main():
     run_meta = dict(
         model=Path(a.policy_config).stem, policy_config_path=a.policy_config, train_config_path=a.train_config,
         policy_config=json.loads(json.dumps(asdict(cfg), default=str)), training=tr, seed=seed, dataset=dname,
-        train_set=str(a.train_set), train_root=str(train_root), val_root=str(val_root) if val_ds else None,
+        init_from=str(a.init_from) if a.init_from else None, lr_override=a.lr, train_set=str(a.train_set), train_root=str(train_root), val_root=str(val_root) if val_ds else None,
         train_episodes=train_ds.meta.total_episodes, train_frames=train_ds.meta.total_frames,
         val_episodes=val_ds.meta.total_episodes if val_ds else 0, val_frames=val_ds.meta.total_frames if val_ds else 0,
         action_definition=ACTION_DEFINITION, normalization=dict(mapping={k: str(v) for k, v in cfg.normalization_mapping.items()},

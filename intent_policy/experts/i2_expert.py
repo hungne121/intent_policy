@@ -43,6 +43,8 @@ class Expert(BaseExpert):
         xs = [v[0] for v in PLATES.values()]
         return np.array([np.clip(g[0], min(xs), max(xs)), np.clip(g[1], -.11, .08), .80])
 
+    phase_scale = {}          # 37/QĐ-HL: per-phase speed multiplier; empty = the collected-data behaviour
+
     def wait(self, cond, phase, grip):
         while not cond():
             self.observe(); self.ep.phase = phase
@@ -58,7 +60,7 @@ class Expert(BaseExpert):
                 g = goal
                 if ep.reached(g):
                     return
-                yield ep.command_to(g, phase, grip)
+                yield ep.command_to(g, phase, grip, scale=self.phase_scale.get(phase, 1.0))
             else:
                 yield self.plan.follow_step(g, phase, grip)
                 if self.selected is not None and np.linalg.norm(ep.wrist() - PLATES[self.selected]) > .22:

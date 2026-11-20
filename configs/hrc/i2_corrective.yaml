@@ -14,6 +14,14 @@ variants:
   recover:                # injected policy-like early lift, then expert recovery from the observed object state
     early_lift_hold_s: [0.5, 0.95]
     dwell_after_attach_s: [0.0, 0.4]
+  recover_slow:           # 37/QĐ-HL: as recover, slower carry (plate0 finger depth 0.54-0.60 mm during move_plate at 11.8 N peak vs gate 0.5 mm)
+    early_lift_hold_s: [0.5, 0.95]
+    dwell_after_attach_s: [0.0, 0.4]
+    transport_speed_scale: 0.7
+  nominal_dwell_slow:
+    early_lift_hold_s: null
+    dwell_after_attach_s: [0.0, 0.4]
+    transport_speed_scale: 0.7
 perturb_lift_z: 0.72      # TCP height reached by the injected early lift (cake not attached stays on its source)
 recover_open_ticks: 15    # 0.75 s open before re-descending
 max_attempts: 3

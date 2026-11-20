@@ -31,6 +31,8 @@ def make(variant):
             h = spec['early_lift_hold_s']
             self.early_hold = None if h is None else float(rng.uniform(*h))
             self.attempts = 0
+            sc = spec.get('transport_speed_scale')
+            self.phase_scale = {} if not sc else {'move_plate': float(sc), 'lower_plate': float(sc)}
 
         def attached(self):
             return self.ep.attached_name() == 'cake'
@@ -81,6 +83,6 @@ def make(variant):
 
         def extra(self):
             return {**super().extra(), 'corrective_variant': variant, 'early_hold_s': self.early_hold,
-                    'dwell_s': self.dwell, 'recover_attempts': self.attempts}
+                    'dwell_s': self.dwell, 'recover_attempts': self.attempts, 'transport_speed_scale': self.phase_scale.get('move_plate')}
 
     return Expert

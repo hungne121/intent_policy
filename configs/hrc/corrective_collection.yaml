@@ -9,3 +9,5 @@ cells:
   i3_s1_before:     {task: I3, kind: i3, spec: s1_fixed,           scene_variant: switch_before_commit}
   i3_s1_after:      {task: I3, kind: i3, spec: s1_fixed,           scene_variant: switch_after_commit}
   i3_s2_before:     {task: I3, kind: i3, spec: s2_fixed,           scene_variant: switch_before_commit, accept_grasp_sequence: true}
+  i2_recover_slow:  {task: I2, kind: i2, spec: recover_slow,      scene_variant: nominal}
+  i2_dwell_slow:    {task: I2, kind: i2, spec: nominal_dwell_slow, scene_variant: nominal}
