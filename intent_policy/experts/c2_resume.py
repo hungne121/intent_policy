@@ -26,6 +26,9 @@ class Expert(C2Expert):
             raise RuntimeError('c2_resume needs the cloth in the gripper')
         left = marks_left_by_object(ep)
         self.wiped = {o: True for o in ('cup', 'clock') if left[o] == 0}
+        po = getattr(ep, 'place_offset', None)          # (TCP - cloth) measured at the takeover: the policy holds the cloth differently from the expert
+        off = np.array(po[:2]) if po is not None else np.array(ROBOT_GRIP_OFF, float)
+        dz = float(po[2]) if po is not None else 0.0     # z part relative to the expert's own grasp (GRASP_DZ)
         tcp = ep.tcp()
         yield from ep.goto(np.r_[tcp[:2], .80], 'resume_lift', GRIP_CLOSED)            # leave the shelf area vertically first
         while len(self.wiped) < 2:
@@ -42,20 +45,23 @@ class Expert(C2Expert):
                 return w[2] > .85 and all(np.linalg.norm(w[:2] - s) > .12 for s in spots)
             yield from ep.wait(hand_clear, 'wait_hand_clear', GRIP_CLOSED)
             ep.event('wipe_start', object=obj)
-            wipe_z = SHELF_FLOOR + BRISTLE_HALF[2] + GRASP_DZ + .001
-            yield from ep.goto(np.r_[spots[0] + ROBOT_GRIP_OFF, .74], 'move', GRIP_CLOSED)
-            yield from ep.goto(np.r_[spots[0] + ROBOT_GRIP_OFF, wipe_z], 'wipe_lower', GRIP_CLOSED)
+            wipe_z = SHELF_FLOOR + BRISTLE_HALF[2] + GRASP_DZ + .001 + dz
+            yield from ep.goto(np.r_[spots[0] + off, .74], 'move', GRIP_CLOSED)
+            yield from ep.goto(np.r_[spots[0] + off, wipe_z], 'wipe_lower', GRIP_CLOSED)
             ends = [spots[0] + [-.015, 0.], spots[-1] + [.015, 0.]]
-            for s in [ends[0]] + spots + [ends[1]] + spots[::-1][1:] + [ends[0]]:
-                for cmd in ep.goto(np.r_[s + ROBOT_GRIP_OFF, wipe_z], 'wipe', GRIP_CLOSED, tol=.012):
-                    yield cmd
+            for attempt in range(3):                      # repeat the sweep until this object's dust is gone (the person keeps the object lifted until then)
+                for s in [ends[0]] + spots + [ends[1]] + spots[::-1][1:] + [ends[0]]:
+                    for cmd in ep.goto(np.r_[s + off, wipe_z], 'wipe', GRIP_CLOSED, tol=.012):
+                        yield cmd
+                if marks_left_by_object(ep)[obj] == 0:
+                    break
             self.wiped[obj] = True; ep.event('wipe_end', object=obj, marks_left=marks_left(ep))
-            yield from ep.goto(np.r_[spots[-1] + ROBOT_GRIP_OFF, .74], 'lift', GRIP_CLOSED)
+            yield from ep.goto(np.r_[spots[-1] + off, .74], 'lift', GRIP_CLOSED)
             yield from ep.goto(STANDBY, 'retreat', GRIP_CLOSED)
         yield from ep.wait(lambda: ep.human_phase in ('rest', 'wait_cloth') and ep.pos('clock')[2] < ep.initial['clock'][2] + .02
                            and ep.pos('cup')[2] < ep.initial['cup'][2] + .02, 'wait_objects_back', GRIP_CLOSED)
-        yield from ep.goto(HANDOVER + [*ROBOT_GRIP_OFF, GRASP_DZ + .06], 'move', GRIP_CLOSED)
-        yield from ep.goto(HANDOVER + [*ROBOT_GRIP_OFF, GRASP_DZ], 'present_cloth', GRIP_CLOSED, keep_clear=0.)
+        yield from ep.goto(HANDOVER + [*off, GRASP_DZ + .06 + dz], 'move', GRIP_CLOSED)
+        yield from ep.goto(HANDOVER + [*off, GRASP_DZ + dz], 'present_cloth', GRIP_CLOSED, keep_clear=0.)
         yield from ep.wait(lambda: 'cloth' in ep.held_by_human and ep.human_phase == 'wait_robot_release', 'present_cloth', GRIP_CLOSED)
         yield from ep.open_gripper(); ep.event('return_handover')
         yield from ep.goto(HANDOVER + [0, .10, GRASP_DZ + .06], 'retreat', keep_clear=0.)

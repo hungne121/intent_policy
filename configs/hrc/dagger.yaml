@@ -5,9 +5,9 @@
 # the policy loops over futile grasps instead of standing still). Evidence (audit 22/11,
 # docs/reports): M* 60k failures in W1 / W2 are stalls (the robot holds a can still above the can tray / never starts), not wrong moves.
 tasks:
-  W1: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 20.0}
-  W2: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 20.0}
+  W1: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 20.0, first_progress_s: 20.0}
+  W2: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 20.0, first_progress_s: 20.0}
   # C2: only the no-progress trigger (the normal flow waits still while the person lifts objects); evidence: B3 audit, repeated sweeps at a
   # cloth height above the wipe threshold, dust 16 -> 16
-  C2: {idle_s: 1.0e9, still_radius_m: 0.02, min_t_s: 10.0, no_progress_s: 20.0}
+  C2: {idle_s: 1000000.0, still_radius_m: 0.02, min_t_s: 10.0, no_progress_s: 12.0, first_progress_s: 30.0}   # a takeover at 50 s left only 20 s (limit 70 s); the first wipe starts at ~14 s, so the timer only runs after the first dust change
 group: DAG

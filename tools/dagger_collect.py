@@ -54,7 +54,7 @@ def run_seed(env, policy, pre, post, task, variant, seed, trig, rec, ckpt_name):
     ep = env.ep
     idle_ticks = int(round(trig['idle_s'] / DT))
     idle, anchor, gen, info, takeover, stalled = 0, None, None, {}, None, False
-    last_prog, prog_t = progress(task, ep), 0.0
+    last_prog, prog_t = progress(task, ep), None          # prog_t: time of the last progress, None until the first one
     while True:
         if gen is None:
             batch = pre(to_policy_batch(obs, task))
@@ -70,7 +70,10 @@ def run_seed(env, policy, pre, post, task, variant, seed, trig, rec, ckpt_name):
             if pg > last_prog:
                 last_prog, prog_t = pg, ep.t
             stall = idle >= idle_ticks and ep.t >= trig['min_t_s']
-            no_prog = ep.t - prog_t >= trig['no_progress_s'] and ep.t >= trig['min_t_s']
+            # after the first progress the robot may not stay without progress longer than no_progress_s; before the first one it gets first_progress_s
+            wait = ep.t - (0.0 if prog_t is None else prog_t)
+            limit = trig['first_progress_s'] if prog_t is None else trig['no_progress_s']
+            no_prog = wait >= limit and ep.t >= trig['min_t_s']
             if not (term or trunc) and (stall or no_prog):
                 takeover = dict(t=round(ep.t, 3), tick=ep.tick, trigger='stall' if stall else 'no_progress', idle_s=round(idle * DT, 2),
                                 progress=int(last_prog), attached=ep.attached_name(),
@@ -91,7 +94,10 @@ def run_seed(env, policy, pre, post, task, variant, seed, trig, rec, ckpt_name):
             except StopIteration:
                 cmd = ep.hold()
             except MotionStalled as exc:
-                stalled = True
+                stalled = 'motion_stalled'
+                break
+            except Exception as exc:                      # e.g. the state cannot be resumed (cloth dropped): reject this episode, go on
+                stalled = f'{type(exc).__name__}: {exc}'
                 break
             obs, _, term, trunc, info = env.step(cmd, expert=True)
         if term or trunc:
@@ -140,7 +146,7 @@ def main():
                         row.update(status='no_takeover', policy_success=ok_pol)
                     elif stalled:
                         rec.reject(); env.ep.recorder = None
-                        row.update(status='expert_stalled')
+                        row.update(status='expert_failed', error=stalled)
                     else:
                         c['takeover'] += 1
                         s = dict(env.last_summary); arrays = s.pop('_arrays', None)
