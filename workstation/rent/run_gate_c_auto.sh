@@ -18,14 +18,32 @@ case "$TAG" in canary_*) ;; *) [ "$MODE" = canary ] && TAG="canary_$TAG";; esac;
 OUT="$ROOT/outputs/gate_c_$TAG"; mkdir -p "$OUT"; GC=/workspace/gc; mkdir -p "$GC" /workspace/data
 T0=$(date +%s)
 step() { echo; echo "===== [$(date '+%F %T')] +$(( $(date +%s) - T0 ))s $*"; echo "$(date '+%F %T') +$(( $(date +%s) - T0 ))s $*" >> "$OUT/stage_times.txt"; }
-if [ -z "${GC_INNER:-}" ]; then                       # outer shell: hard wall-clock cap, then the final upload no matter what
+stop_pod() {   # try to stop this pod; the pod-scoped key may refuse (17/11: remove was Unauthorized), then the controller deletes it
+    if command -v runpodctl >/dev/null 2>&1 && [ -n "${RUNPOD_POD_ID:-}" ]; then
+        runpodctl stop pod "$RUNPOD_POD_ID" >>"$LOG" 2>&1 && echo "$(date '+%F %T') runpodctl stop ok" >>"$LOG" || echo "$(date '+%F %T') runpodctl stop FAILED" >>"$LOG"
+    else echo "$(date '+%F %T') no runpodctl / pod id" >>"$LOG"; fi
+}
+if [ -z "${GC_INNER:-}" ]; then                       # outer shell: restart guard, hard wall-clock cap, then the final upload no matter what
     export GC_INNER=1
+    if python3 - "$HF_CKPT_REPO" "gate_c_$TAG/FINISHED" <<'PY'
+import os, sys
+from huggingface_hub import HfApi
+sys.exit(0 if HfApi(token=os.environ['HF_TOKEN']).file_exists(sys.argv[1], sys.argv[2], repo_type='model') else 1)
+PY
+    then echo "$(date '+%F %T') FINISHED flag exists on HF (container was restarted): not running again" >>"$LOG"; stop_pod; exit 0; fi
     timeout -k 120 "$T_MAX_S" bash "$0" "$@" >>"$LOG" 2>&1; rc=$?
     echo "$(date '+%F %T') INNER_EXIT rc=$rc (124 = T_MAX_S cap)" >>"$LOG"
     pkill -P $$ 2>/dev/null; sleep 5
+    echo "finished rc=$rc $(date '+%F %T')" > "$OUT/FINISHED"
     bash "$0" --final-upload >>"$LOG" 2>&1
     echo "$(date '+%F %T') GATE_C_FINISHED rc=$rc" >>"$LOG"
-    exit "$rc"
+    stop_pod
+    "${INTENT_PYTHON:-python3}" - "$HF_CKPT_REPO" "$TAG" "$LOG" <<'PY' 2>/dev/null
+import os, sys
+from huggingface_hub import HfApi
+HfApi(token=os.environ['HF_TOKEN']).upload_file(path_or_fileobj=sys.argv[3], path_in_repo=f'gate_c_{sys.argv[2]}/run_gate_c.log', repo_id=sys.argv[1], repo_type='model')
+PY
+    exit 0
 fi
 VENV=/workspace/venv
 upload() {   # best effort: logs + small results + final checkpoints of the finished branches
@@ -80,14 +98,22 @@ from huggingface_hub import snapshot_download
 tok = os.environ['HF_TOKEN']                          # write token of the train repo (also reads it)
 tok_data = os.environ.get('HF_TOKEN_DATA') or tok      # read token of the collect (data) repo
 D = Path('/workspace/data')
-snapshot_download('Hungdd88/hrc-collect-20261118', repo_type='dataset', allow_patterns=['train_sets/train_set_w2fixed/*', 'corrective_1120/*'],
-                  local_dir=str(D / 'dl'), token=tok_data, max_workers=8)
+import time
+def snap(**kw):
+    for k in range(5):
+        try:
+            return snapshot_download(**kw)
+        except Exception as e:                                   # HF 499 / 5xx on bursts of small files: back off and retry (resumes)
+            print('download retry', k, type(e).__name__, str(e)[:120], flush=True); time.sleep(10 * (k + 1))
+    raise SystemExit('download failed after 5 tries')
+snap(repo_id='Hungdd88/hrc-collect-20261118', repo_type='dataset', allow_patterns=['train_sets/train_set_w2fixed/*', 'corrective_1120/*'],
+     ignore_patterns=['**/hrc_sidecar/**'], local_dir=str(D / 'dl'), token=tok_data, max_workers=4)
 if not (D / 'train_set_w2fixed').exists():
     shutil.move(str(D / 'dl/train_sets/train_set_w2fixed'), str(D / 'train_set_w2fixed'))
 if not (D / 'corrective').exists():
     shutil.move(str(D / 'dl/corrective_1120'), str(D / 'corrective'))
-snapshot_download('Hungdd88/hrc-train-20261118', repo_type='model', allow_patterns=['2026-11-19_mstar/M-star/checkpoints/last/*'],
-                  local_dir='/workspace/ckpt', token=tok, max_workers=8)
+snap(repo_id='Hungdd88/hrc-train-20261118', repo_type='model', allow_patterns=['2026-11-19_mstar/M-star/checkpoints/last/*'],
+     local_dir='/workspace/ckpt', token=tok, max_workers=4)
 print('data ready')
 PY
     done_stage data
