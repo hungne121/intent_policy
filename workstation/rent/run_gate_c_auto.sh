@@ -168,19 +168,40 @@ PY
 fi
 
 STEPS_N=10000; [ "$MODE" = canary ] && STEPS_N=100
-step "5/7 fine-tunes, strictly one after the other: $BR ($STEPS_N steps each, lr $LR)"
-nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv
+SEEDS="${SEEDS:-$(seq -s ' ' 300820 300859)}"; SEEDS_REG="${SEEDS_REG:-$(seq -s ' ' 300820 300839)}"; EV="$OUT/eval"; mkdir -p "$EV"
+eval_model() {   # $1 label (base | E2 | ...), closed loop, 11 conditions, NW processes in parallel
+    M="$1"; ck="$MS"; [ "$M" != base ] && ck="$OUT/train/$M/checkpoints/last/pretrained_model"
+    [ -d "$ck" ] || { echo "no checkpoint for $M, eval skipped"; return; }
+    is_done "eval_$M" && return
+    JOBS="/tmp/jobs_gc_$M.txt"; : > "$JOBS"
+    E="OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 ./run.sh -m tools.eval_policy --checkpoint $ck --n-action-steps 10"
+    echo "$E --seeds $SEEDS --tasks I2 --out $EV/${M}_I2 > $EV/${M}_I2.log 2>&1" >> "$JOBS"                       # targeted conditions: 40 seeds
+    echo "$E --seeds $SEEDS --tasks I3 --out $EV/${M}_I3 > $EV/${M}_I3.log 2>&1" >> "$JOBS"
+    echo "$E --seeds $SEEDS --group N6 --tasks I3 --variants switch_before_commit switch_after_commit --out $EV/${M}_I3_N6 > $EV/${M}_I3_N6.log 2>&1" >> "$JOBS"
+    for T in C1 C2 C3 I1 W2; do echo "$E --seeds $SEEDS_REG --tasks $T --out $EV/${M}_$T > $EV/${M}_$T.log 2>&1" >> "$JOBS"; done     # regression conditions: 20 seeds
+    echo "$E --seeds $SEEDS_REG --tasks W1 --variants nominal linger_in_tray --out $EV/${M}_W1 > $EV/${M}_W1.log 2>&1" >> "$JOBS"
+    step "eval $M ($(wc -l < "$JOBS") jobs, $NW processes)"
+    xargs -P "$NW" -I{} bash -c '{}' < "$JOBS"
+    touch "$GC/eval_$M.done"; echo "episodes so far: $(cat "$EV"/*/*/episodes.jsonl 2>/dev/null | wc -l)"
+}
+step "5/7 fine-tunes strictly one after the other, each followed by its closed-loop evaluation: $BR (${STEPS_N} steps, lr $LR)"
+nvidia-smi --query-gpu=name,memory.total --format=csv
 for b in $BR; do
     if ! is_done "train_$b"; then
         EXTRA="--save-every 2000"; [ "$MODE" = canary ] && EXTRA="--save-every 100 --val-every 100 --val-max-batches 5 --diag-every 100"
+        ( while sleep 20; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> "$OUT/vram_samples_$b.txt"; done ) & SMP=$!
         train_one "$b" "$LR" "$STEPS_N" "$OUT/train/$b" "$EXTRA" > "$OUT/train_$b.log" 2>&1 && touch "$GC/train_$b.done"
-        nvidia-smi --query-gpu=memory.used --format=csv,noheader >> "$OUT/vram_after_train.txt"
+        kill $SMP 2>/dev/null
     fi
     is_done "train_$b" || echo "TRAIN_BRANCH_FAILED $b"
     upload || true
+    if [ "$MODE" != canary ]; then
+        eval_model "$b"
+        [ "$b" = E2 ] && eval_model base          # E2 vs the checkpoint it started from: the primary comparison
+        upload || true
+    fi
 done
 
-SEEDS="${SEEDS:-$(seq -s ' ' 300820 300859)}"; SEEDS_REG="${SEEDS_REG:-$(seq -s ' ' 300820 300839)}"; EV="$OUT/eval"; mkdir -p "$EV"
 if [ "$MODE" = canary ]; then
     step "6/7 canary: reload the checkpoint FROM HF and evaluate 2 seeds of I2 and I3"
     "$INTENT_PYTHON" - "$TAG" "$HF_CKPT_REPO" <<'PY' || echo "RELOAD_DOWNLOAD_FAILED"
@@ -194,36 +215,6 @@ PY
     for T in I2 I3; do
         OMP_NUM_THREADS=1 ./run.sh -m tools.eval_policy --checkpoint "$RK" --n-action-steps 10 --seeds 300820 300821 --tasks $T --out "$EV/canary_$T" > "$EV/canary_$T.log" 2>&1 || echo "CANARY_EVAL_FAILED $T"
     done
-    "$INTENT_PYTHON" - "$OUT" <<'PY'
-import json, subprocess
-from pathlib import Path
-out = Path(__import__('sys').argv[1])
-rows = [json.loads(l) for l in (out / 'train/E2m/train_log.jsonl').read_text().splitlines() if l.strip()] if (out / 'train/E2m/train_log.jsonl').exists() else []
-rep = dict(gpu=subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader'], capture_output=True, text=True).stdout.strip(),
-           vram_used_mib_after_train=(out / 'vram_after_train.txt').read_text().split() if (out / 'vram_after_train.txt').exists() else None,
-           steps_per_s=[r.get('steps_per_s') for r in rows], last_loss=rows[-1].get('loss') if rows else None,
-           inj_masked_frac=[r.get('inj_masked_frac') for r in rows], branch_report=json.loads((out / 'sets/E2m/branch_report.json').read_text()) if (out / 'sets/E2m/branch_report.json').exists() else None,
-           episodes_eval={p.parent.name: sum(1 for _ in p.open()) for p in out.glob('eval/*/*/episodes.jsonl')},
-           stage_times=(out / 'stage_times.txt').read_text().splitlines())
-rep['branch_report'] and rep['branch_report'].pop('episodes', None)
-(out / 'canary_report.json').write_text(json.dumps(rep, indent=1))
-print(json.dumps(rep)[:1500])
-PY
-else
-    step "6/7 closed-loop evaluation: base M* 60k + E0 E1 E2 E2m, 11 conditions, seeds $SEEDS"
-    JOBS=/tmp/jobs_gc.txt; : > "$JOBS"
-    for M in base E2 E1 E2m E0; do
-        ck="$MS"; [ "$M" != base ] && ck="$OUT/train/$M/checkpoints/last/pretrained_model"
-        [ -d "$ck" ] || { echo "no checkpoint for $M, skipped"; continue; }
-        E="OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 ./run.sh -m tools.eval_policy --checkpoint $ck --n-action-steps 10"
-        for T in I2; do echo "$E --seeds $SEEDS --tasks $T --out $EV/${M}_$T > $EV/${M}_$T.log 2>&1" >> "$JOBS"; done      # targeted conditions: 40 seeds
-        echo "$E --seeds $SEEDS --tasks I3 --out $EV/${M}_I3 > $EV/${M}_I3.log 2>&1" >> "$JOBS"
-        echo "$E --seeds $SEEDS --group N6 --tasks I3 --variants switch_before_commit switch_after_commit --out $EV/${M}_I3_N6 > $EV/${M}_I3_N6.log 2>&1" >> "$JOBS"
-        for T in C1 C2 C3 I1 W2; do echo "$E --seeds $SEEDS_REG --tasks $T --out $EV/${M}_$T > $EV/${M}_$T.log 2>&1" >> "$JOBS"; done   # regression conditions: 20 seeds
-        echo "$E --seeds $SEEDS_REG --tasks W1 --variants nominal linger_in_tray --out $EV/${M}_W1 > $EV/${M}_W1.log 2>&1" >> "$JOBS"
-    done
-    wc -l "$JOBS"; xargs -P "$NW" -I{} bash -c '{}' < "$JOBS"
-    echo "episodes written: $(cat "$EV"/*/*/episodes.jsonl 2>/dev/null | wc -l)"
 fi
 step "7/7 upload"; upload || echo "upload failed"
 echo "GATE_C_DONE mode $MODE"
