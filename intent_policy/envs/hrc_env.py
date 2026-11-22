@@ -126,11 +126,15 @@ class HRCEnv(gym.Env):
         self._build(int(seed))
         return self._obs, {'is_success': False}
 
-    def step(self, action):
+    def step(self, action, expert=False):
+        """`expert=True` (40/QĐ-HL DAgger takeover): the command comes from the scripted expert, which sets its own phase
+        labels, so the evaluator-side phase labelling / clipping counters of a POLICY action are skipped. Default False =
+        the evaluation path, unchanged."""
         ep = self.ep
         action = np.asarray(action, float).reshape(-1)
-        self._label_phase(action)
-        self._count_clipping(action)
+        if not expert:
+            self._label_phase(action)
+            self._count_clipping(action)
         ep.step(action)                                   # same path as the expert's commands
         self._after_step()
         now = self._success_now()
@@ -331,6 +335,7 @@ class HRCEnv(gym.Env):
             reason = 'time_limit'
         extra = {'reading': self.expert.reading, 'human_plan_evaluator_only': dict(self.info)}
         s = ep.finish(ok, reason, extra)
+        self.last_summary = dict(s)                        # keeps '_arrays' for the DAgger collector (tools/dagger_collect.py)
         from intent_policy.shared.events import metric_record
         metrics = metric_record(ep, bool(s['success']), round(self.streak_start or ep.t, 3), s)   # 10/QĐ-KT, scoring only
         s.pop('_arrays', None)

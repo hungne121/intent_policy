@@ -165,7 +165,8 @@ def pick_op(ep, name, travel_z, grasp_dz):
 def place_op(ep, key, xyz, travel_z, event, claim=None):
     """Operation: put the held object at `xyz` (move above, lower, open, retreat up)."""
     xyz = np.asarray(xyz, float)
-    return Op(key, [
+    xyz = xyz + np.asarray(getattr(ep, 'place_offset', (0., 0., 0.)), float)   # 40/QĐ-HL DAgger takeover: the object was grasped by the POLICY, so
+    return Op(key, [                                                           # (TCP - object) differs from the expert's own grasp; default 0 = unchanged
         {'kind': 'move', 'xyz': np.r_[xyz[:2], travel_z], 'phase': 'move', 'grip': ep.grip_closed},
         {'kind': 'move', 'xyz': xyz, 'phase': 'lower', 'grip': ep.grip_closed},
         {'kind': 'open', 'event': event},

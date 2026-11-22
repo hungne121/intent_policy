@@ -1,0 +1,10 @@
+# DAgger-style takeover collection (40/QĐ-HL; LeRobot rollout dagger, RaC Hu et al. 2025): the policy drives until a failure rule
+# fires, the scripted expert then takes over from that very state and only its segment is recorded.
+# Two triggers (either fires): (1) stall: the TCP stays inside a ball of still_radius_m for idle_s seconds after min_t_s, while the episode is not finished (a speed
+# threshold missed slow drifts); (2) no progress: no new can in a tray / sorted block for no_progress_s seconds (audit of seeds 300411 / 300412:
+# the policy loops over futile grasps instead of standing still). Evidence (audit 22/11,
+# docs/reports): M* 60k failures in W1 / W2 are stalls (the robot holds a can still above the can tray / never starts), not wrong moves.
+tasks:
+  W1: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 20.0}
+  W2: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 20.0}
+group: DAG
