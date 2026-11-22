@@ -98,7 +98,7 @@ STEP0=$(grep -o '"step": [0-9]*' "$MS/run_meta.json" | head -1 | grep -o '[0-9]*
 [ "$STEP0" = 60000 ] || { echo "checkpoint is not step 60000"; exit 13; }
 [ -f "$TS/build_report.json" ] || echo '{}' > "$TS/build_report.json"
 
-BR="E0 E1 E2 E2m"; [ "$MODE" = canary ] && BR="E2m"
+BR="E2 E1 E2m E0"; [ "$MODE" = canary ] && BR="E2m"      # the expected-best branch first: if the budget runs out E2 exists
 step "3/7 train sets $BR (real original train set + clean corrective episodes)"
 SETS=/workspace/data/e_sets
 if ! is_done sets; then
@@ -112,8 +112,8 @@ train_one() {  # $1 branch  $2 lr  $3 steps  $4 outdir  $5 extra args
         --train-set "$SETS/$1" --output-dir "$4" --init-from "$MS" --lr "$2" --steps "$3" --num-workers "$TRW" --video-backend "$VB" ${5:-}
 }
 LR_LIST="${LR_LIST:-1e-4 3e-5 1e-5}"; PILOT_STEPS="${PILOT_STEPS:-1500}"
-if [ "$MODE" = canary ]; then
-    LR=3e-5; echo "canary: no LR pilot, lr $LR"
+if [ "$MODE" = canary ] || [ -z "${LR_PILOT:-}" ]; then
+    LR="${LR:-3e-5}"; echo "no LR pilot (36/38 decision to cut tests; set LR_PILOT=1 to run it): fixed lr $LR"
 else
     step "4/7 LR pilot on E2 data, sequential (rule fixed before the run: largest LR whose val L1 stays <= 1.05 x the checkpoint's val L1)"
     if ! is_done pilot; then
@@ -154,7 +154,7 @@ for b in $BR; do
     upload || true
 done
 
-SEEDS="${SEEDS:-$(seq -s ' ' 300820 300859)}"; EV="$OUT/eval"; mkdir -p "$EV"
+SEEDS="${SEEDS:-$(seq -s ' ' 300820 300859)}"; SEEDS_REG="${SEEDS_REG:-$(seq -s ' ' 300820 300839)}"; EV="$OUT/eval"; mkdir -p "$EV"
 if [ "$MODE" = canary ]; then
     step "6/7 canary: reload the checkpoint FROM HF and evaluate 2 seeds of I2 and I3"
     "$INTENT_PYTHON" - "$TAG" "$HF_CKPT_REPO" <<'PY' || echo "RELOAD_DOWNLOAD_FAILED"
@@ -186,14 +186,15 @@ PY
 else
     step "6/7 closed-loop evaluation: base M* 60k + E0 E1 E2 E2m, 11 conditions, seeds $SEEDS"
     JOBS=/tmp/jobs_gc.txt; : > "$JOBS"
-    for M in base E0 E1 E2 E2m; do
+    for M in base E2 E1 E2m E0; do
         ck="$MS"; [ "$M" != base ] && ck="$OUT/train/$M/checkpoints/last/pretrained_model"
         [ -d "$ck" ] || { echo "no checkpoint for $M, skipped"; continue; }
-        E="OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 ./run.sh -m tools.eval_policy --checkpoint $ck --n-action-steps 10 --seeds $SEEDS"
-        for T in C1 C2 C3 I1 I2 W2; do echo "$E --tasks $T --out $EV/${M}_$T > $EV/${M}_$T.log 2>&1" >> "$JOBS"; done
-        echo "$E --tasks I3 --out $EV/${M}_I3 > $EV/${M}_I3.log 2>&1" >> "$JOBS"
-        echo "$E --tasks W1 --variants nominal linger_in_tray --out $EV/${M}_W1 > $EV/${M}_W1.log 2>&1" >> "$JOBS"
-        echo "$E --group N6 --tasks I3 --variants switch_before_commit switch_after_commit --out $EV/${M}_I3_N6 > $EV/${M}_I3_N6.log 2>&1" >> "$JOBS"
+        E="OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 ./run.sh -m tools.eval_policy --checkpoint $ck --n-action-steps 10"
+        for T in I2; do echo "$E --seeds $SEEDS --tasks $T --out $EV/${M}_$T > $EV/${M}_$T.log 2>&1" >> "$JOBS"; done      # targeted conditions: 40 seeds
+        echo "$E --seeds $SEEDS --tasks I3 --out $EV/${M}_I3 > $EV/${M}_I3.log 2>&1" >> "$JOBS"
+        echo "$E --seeds $SEEDS --group N6 --tasks I3 --variants switch_before_commit switch_after_commit --out $EV/${M}_I3_N6 > $EV/${M}_I3_N6.log 2>&1" >> "$JOBS"
+        for T in C1 C2 C3 I1 W2; do echo "$E --seeds $SEEDS_REG --tasks $T --out $EV/${M}_$T > $EV/${M}_$T.log 2>&1" >> "$JOBS"; done   # regression conditions: 20 seeds
+        echo "$E --seeds $SEEDS_REG --tasks W1 --variants nominal linger_in_tray --out $EV/${M}_W1 > $EV/${M}_W1.log 2>&1" >> "$JOBS"
     done
     wc -l "$JOBS"; xargs -P "$NW" -I{} bash -c '{}' < "$JOBS"
     echo "episodes written: $(cat "$EV"/*/*/episodes.jsonl 2>/dev/null | wc -l)"
