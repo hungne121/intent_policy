@@ -3,7 +3,7 @@
 # closed-loop eval (base + 4 branches, 11 conditions, validation seeds) -> upload everything to HF -> exit. When this script ends the
 # container ends and the pod is EXITED (compute billing stops); the pod-scoped key cannot delete a pod (17/11), so deletion is done later.
 # Whatever happens (error, SIGTERM, T_MAX_S wall-clock cap) the EXIT trap uploads what exists and the script ends: the pod never idles.
-# Needs env HF_TOKEN (read + write, private repos). Package unpacked in /workspace/hrc (workstation/rent/gate_c_start.sh does that).
+# Needs env HF_TOKEN (write token of the train repo) and HF_TOKEN_DATA (read token of the collect repo); never echoed. Package unpacked in /workspace/hrc (workstation/rent/gate_c_start.sh does that).
 #   GATE_C_MODE=canary (38/QĐ-HL): one short sequential pass of the whole pipeline (E2m only, 100 steps, reload from HF, 2-seed eval), T_MAX_S default 1200;
 #   GATE_C_MODE=full (default): sequential E0, E1, E2, E2m (38/QĐ-HL: no two trainings on one GPU until the canary is checked).
 #   The token is read from env HF_TOKEN only (a RunPod secret reference), never echoed.
@@ -77,10 +77,11 @@ if ! is_done data; then
 import os, shutil
 from pathlib import Path
 from huggingface_hub import snapshot_download
-tok = os.environ['HF_TOKEN']
+tok = os.environ['HF_TOKEN']                          # write token of the train repo (also reads it)
+tok_data = os.environ.get('HF_TOKEN_DATA') or tok      # read token of the collect (data) repo
 D = Path('/workspace/data')
 snapshot_download('Hungdd88/hrc-collect-20261118', repo_type='dataset', allow_patterns=['train_sets/train_set_w2fixed/*', 'corrective_1120/*'],
-                  local_dir=str(D / 'dl'), token=tok, max_workers=8)
+                  local_dir=str(D / 'dl'), token=tok_data, max_workers=8)
 if not (D / 'train_set_w2fixed').exists():
     shutil.move(str(D / 'dl/train_sets/train_set_w2fixed'), str(D / 'train_set_w2fixed'))
 if not (D / 'corrective').exists():
