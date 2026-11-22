@@ -7,4 +7,7 @@
 tasks:
   W1: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 20.0}
   W2: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 20.0}
+  # C2: only the no-progress trigger (the normal flow waits still while the person lifts objects); evidence: B3 audit, repeated sweeps at a
+  # cloth height above the wipe threshold, dust 16 -> 16
+  C2: {idle_s: 1.0e9, still_radius_m: 0.02, min_t_s: 10.0, no_progress_s: 20.0}
 group: DAG

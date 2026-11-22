@@ -30,7 +30,18 @@ def progress(task, ep):
     if task == 'W2':
         from intent_policy.scenarios.w2 import sorted_block
         return sum(bool(sorted_block(ep, i)) for i in range(6))
+    if task == 'C2':                                   # dust marks left, negated so that 'more cleaned' = larger
+        from intent_policy.shared.episode import marks_left
+        return -int(marks_left(ep))
     raise ValueError(task)
+
+
+def takeover_expert(task, env):
+    """The expert that continues from the current state: W1 / W2 experts are state-reactive; C2 has a dedicated resume expert."""
+    if task == 'C2':
+        from intent_policy.experts.c2_resume import Expert
+        return Expert(env.ep)
+    return env.expert
 
 
 def rebase_events(events, t0):
@@ -43,7 +54,7 @@ def run_seed(env, policy, pre, post, task, variant, seed, trig, rec, ckpt_name):
     ep = env.ep
     idle_ticks = int(round(trig['idle_s'] / DT))
     idle, anchor, gen, info, takeover, stalled = 0, None, None, {}, None, False
-    last_prog, prog_t = 0, 0.0
+    last_prog, prog_t = progress(task, ep), 0.0
     while True:
         if gen is None:
             batch = pre(to_policy_batch(obs, task))
@@ -73,7 +84,7 @@ def run_seed(env, policy, pre, post, task, variant, seed, trig, rec, ckpt_name):
                 ep.event('dagger_takeover', **takeover)
                 ep.recorder = rec
                 rec.start_episode(ep)
-                gen = env.expert.run()
+                gen = takeover_expert(task, env).run()
         else:
             try:
                 cmd = next(gen)
