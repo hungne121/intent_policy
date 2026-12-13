@@ -95,6 +95,9 @@ class HRIACTConfig(ACTConfig):
     forecast_n_heads: int = 4
     forecast_activation: str = 'gelu'
     forecast_dropout: float = 0.1
+    # KT-27 ablation (12/12): 'forecast' = ManiCast trajectory; 'current_pose' = the current pose (observation.human_pose)
+    # repeated over the horizons (no future, zero velocity), same tokens / normalisation / masking
+    forecast_input: str = 'forecast'
     decision_loss: dict = field(default_factory=dict)        # {enabled, alpha, event_windows: {...}} (decision_windows.py)
 
     def __post_init__(self):
@@ -183,7 +186,7 @@ class HRIACTConfig(ACTConfig):
                     joints=self.forecast_joints, dt_s=self.forecast_dt_s, hidden_dim=self.forecast_hidden_dim,
                     in_cvae=self.forecast_in_cvae, fk_chain=self.forecast_fk_chain,
                     arch=self.forecast_arch, n_layers=self.forecast_n_layers, n_heads=self.forecast_n_heads,
-                    activation=self.forecast_activation, dropout=self.forecast_dropout)
+                    activation=self.forecast_activation, dropout=self.forecast_dropout, input=self.forecast_input)
 
     @property
     def n_tasks(self) -> int:

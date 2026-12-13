@@ -1,6 +1,6 @@
 # Expert và thu dữ liệu HRC — hướng dẫn (bản 4, 17/11/2026 06:55; bản 3 17/11/2026 05:15; bản 2 17/11/2026; bản 1 16/11/2026 18:00)
 
-Căn cứ: 53/QĐ-DL (tổ chức expert và thu dữ liệu), 59/QĐ-DL (nhóm thu N1 / N5 / N6, fault injector, schema hrc-1.1), 54/QĐ-DL (luật dùng intent chung), 52/QĐ-DL (C2 bàn chải). Pipeline cũ (expert v10–v11, script preview riêng từng task, bộ thu I3, benchmark runner) đã xóa ngày 16/11; bản sao lưu: `outputs/backups/intent_policy_truoc_QD53_20261116_1735.tar.gz`.
+Căn cứ: 53/QĐ-DL (tổ chức expert và thu dữ liệu), 59/QĐ-DL (nhóm thu N1 / N5 / N6, fault injector, schema hrc-1.1), 54/QĐ-DL (luật dùng intent chung), 52/QĐ-DL (C2 bàn chải). Pipeline cũ (expert v10–v11, script preview riêng từng task, bộ thu I3, benchmark runner) đã xóa ngày 16/11; bản sao lưu: `outputs/_archive/backups/intent_policy_truoc_QD53_20261116_1735.tar.gz`.
 
 ## 1. Cấu trúc
 
@@ -52,7 +52,7 @@ Chạy dưới `choom -n 500`, mỗi lần một job nặng. Không tự thu hà
 
 ## 4. Dữ liệu
 
-- `outputs/datasets_hrc/hrc_observed`, `hrc_forecast`: LeRobot 0.6.2, 20 Hz, ảnh `high`, `top`, `wrist` 256×256, đủ 10 task trong mỗi dataset. Metadata từng episode ở `meta/hrc_episodes.jsonl` (episode_id, task, variant, mode, seed, split, success, failure_reason, duration, physics_valid, forecast summary, các phiên bản).
+- `outputs/hrc_ds_1_0/data/hrc_observed`, `hrc_forecast`: LeRobot 0.6.2, 20 Hz, ảnh `high`, `top`, `wrist` 256×256, đủ 10 task trong mỗi dataset. Metadata từng episode ở `meta/hrc_episodes.jsonl` (episode_id, task, variant, mode, seed, split, success, failure_reason, duration, physics_valid, forecast summary, các phiên bản).
 - `action` = 6 mục tiêu khớp + lệnh kẹp gửi tới servo. Dự báo không hợp lệ thì `observation.forecast_valid = 0` và mảng dự báo bằng 0.
 - Schema hrc-1.1 (59/QĐ-DL): thêm `observation.forecast_provided` (1 khi expert được nhận forecast ở tick đó; luôn 0 trong bộ Observed: forecast được ghi nhưng expert **không** dùng). Metadata thêm `group`, `forecast_source` (`manicast_recorded_not_used_by_expert` / `manicast` / `manicast+<fault>`), `dataset_version`, `fault_type`, `fault_start`, `fault_end`, `fault_parameters`, `fault_checks`, `variation`, `natural_forecast_error`, `accepted`, `reject_reasons`.
 - Sidecar mỗi episode `meta/hrc_sidecar/episode_<index>.npz`: `raw_forecast` (ManiCast gốc), `raw_forecast_valid`, `fault_strength`, `natural_error_wrist` (sai số thật của ManiCast gốc theo horizon, tính sau rollout, chỉ để chẩn đoán / tìm lỗi tự nhiên), `human_keypoints`. Frame i của sidecar = frame i của LeRobot.

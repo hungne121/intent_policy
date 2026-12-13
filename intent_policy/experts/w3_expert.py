@@ -4,7 +4,7 @@ in the next free slot of the robot's box); the shared Predictive Minimum-Interru
 import numpy as np
 
 from intent_policy.experts.base_expert import BaseExpert
-from intent_policy.scenarios.w3 import BOX, SLOTS, ITEM_Z, packed
+from intent_policy.scenarios.w3 import box_xy, SLOTS, ITEM_Z, packed
 from intent_policy.shared.sim_env import TRAVEL_Z, GRASP_DZ, robot_reaches
 from intent_policy.shared.predictive_avoidance import PredictiveAvoider, pick_op, place_op
 
@@ -24,7 +24,7 @@ class Expert(BaseExpert):
         held = ep.attached_name()
         if held is not None:
             self.n = sum(1 for e in ep.events if e['event'] == 'robot_packed')     # next free slot of the robot's box
-            return [place_op(ep, f'place:{held}', np.r_[BOX['robot'] + SLOTS[self.n], ITEM_Z + .024], TRAVEL_Z,
+            return [place_op(ep, f'place:{held}', np.r_[box_xy(ep, 'robot') + SLOTS[self.n], ITEM_Z + .024], TRAVEL_Z,
                              {'name': 'robot_packed', 'item': held}, claim=held)]
         return [pick_op(ep, f'item{i}', TRAVEL_Z, GRASP_DZ) for i in range(6)
                 if robot_reaches(ep.pos(f'item{i}')) and not packed(ep, i) and f'item{i}' not in ep.held_by_human]
@@ -35,7 +35,7 @@ class Expert(BaseExpert):
     def run(self):
         ep = self.ep
         yield from self.avoid.run(self)
-        yield from ep.goto(HOME, 'home')
+        yield from self.avoid.go_home(HOME)          # ADR-DL-03: home move through the safety filter
         ep.phase = 'done'
 
     def success(self):

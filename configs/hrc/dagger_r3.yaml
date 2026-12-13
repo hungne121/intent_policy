@@ -1,0 +1,16 @@
+# 50/QĐ-HL (04/12/2026): DAgger round 3. quota = R2 10k failure rate (N1 true, 20 val seeds) x original episodes of the task
+# (39/QĐ-HL, factor 1; original = MERGE_REPORT by_task_total - R1/R2 added). I3 (no takeover expert) and W1 (3 eps) skipped.
+# Seeds: the whole train split 300000-300799 (configs/hrc/collection.yaml), R1/R2 seeds included (Ross et al. 2011: each round
+# re-samples the same start-state distribution); one episode per seed and task. n_seeds = first seeds of the split, about
+# 1.2 x quota / R2 acceptance (C4 60/89, I1 66/143, W3 34/118, I2 66/104; C2 and C1 unknown, 0.4 assumed).
+# The merge keeps the first `quota` accepted episodes of each task in seed order (tools/merge_dagger_ds10.py --keep).
+checkpoint_kaggle: ddhung884/hrc-ds10-dagger-r2-10000
+seed_range: [300000, 300799]
+tasks:
+  #     fail  orig  quota  n_seeds
+  C4: {quota: 174, n_seeds: 312}    # 0.70 x 248
+  I1: {quota: 144, n_seeds: 376}    # 0.85 x 169
+  W3: {quota: 104, n_seeds: 432}    # 0.75 x 138
+  C2: {quota: 63, n_seeds: 192}     # 0.55 x 115
+  I2: {quota: 25, n_seeds: 48}      # 0.20 x 127
+  C1: {quota: 18, n_seeds: 56}      # 0.15 x 120

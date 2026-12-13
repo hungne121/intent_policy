@@ -1,0 +1,26 @@
+# dl_study — decision-loss screening (30/11/2026, nhat_ky_trao_doi.tex "thu gọn nghiên cứu decision loss", QD-HL-?? registry).
+# One representative task per HRC type (I3, C4, W3; D_forecast of $DATA/train_set_dl), every variant = ia_act_dl.yaml with
+# the changes below, same seed / batch order (common random numbers), screening budget `steps`; confirmation later
+# (best 2 + default, ~30k steps, 2 seeds). Weights: tools/decision_weights.py (args below), loss uses w_t with alpha 1.
+# Sources: Wen et al. 2021 (Keyframe-Focused Visual Imitation Learning; APE step top 10 % W = 5, softmax), HRC windows
+# docs/research_notes/hrc_decision_windows.md (Pérez-D'Arpino & Shah 2015; Strabala et al. 2013; Lasota & Shah 2015),
+# successive halving (Li et al. 2017 Hyperband).
+base: configs/policy/ia_act_dl.yaml
+tasks: [I3, C4, W3]
+steps: 20000
+batch_size: 32
+save_every: 5000
+val_every: 5000
+variants:
+  a0:          {alpha: 0.0}                                          # uniform L1 (reference)
+  win_a2:      {alpha: 2.0}                                          # current IA-ACT default (box windows)
+  win_a9:      {alpha: 9.0}                                          # steep (w = 10)
+  win_x05:     {alpha: 2.0, window_scale: 0.5}                       # window length x 0.5
+  win_x2:      {alpha: 2.0, window_scale: 2.0}                       # window length x 2
+  tent_a2:     {weights: [--variant, tent, --alpha, '2.0']}          # unequal frames: peak at the event
+  chunk_a2:    {weights: [--variant, chunk, --alpha, '2.0']}         # weight = chunk overlap with the windows
+  share35:     {weights: [--variant, share, --share, '0.35']}        # same loss share on every task
+  ape_step:    {weights: [--variant, ape_step, --top, '0.10', --W, '5']}       # Wen 2021, step
+  ape_soft:    {weights: [--variant, ape_softmax, --top, '0.10', --W, '5']}    # Wen 2021, softmax, same loss share as ape_step
+  mstar:       {weights: [--variant, mstar, --alpha, '2.0']}                   # data windows: same frame count and alpha as win_a2
+  combined:    {weights: [--variant, combined, --alpha, '2.0']}                # theory window x divergence

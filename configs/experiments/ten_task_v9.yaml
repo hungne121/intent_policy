@@ -21,7 +21,7 @@ data:
   require_matched_motion_sources: true
   max_attempts_factor: 3            # stop a chunk (IncompleteQuota, reported) after quota x this many candidate seeds
   seed_base: 3000000                # seed = base + 100000 task + 10000 case + split offset (train 0, val 5000)
-  # every HY-Motion clip split = the data split (clips split by source clip, outputs/human_motion/.../splits.json)
+  # every HY-Motion clip split = the data split (clips split by source clip, outputs/_inputs/human_motion/.../splits.json)
 gates:
   default:                          # collection gate (intent_policy/sim/collection_gate.py), reviewed per task below
     pairs: all_scene_pairs

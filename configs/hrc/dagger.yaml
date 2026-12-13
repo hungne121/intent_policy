@@ -1,13 +1,83 @@
 # DAgger-style takeover collection (40/QĐ-HL; LeRobot rollout dagger, RaC Hu et al. 2025): the policy drives until a failure rule
 # fires, the scripted expert then takes over from that very state and only its segment is recorded.
 # Two triggers (either fires): (1) stall: the TCP stays inside a ball of still_radius_m for idle_s seconds after min_t_s, while the episode is not finished (a speed
-# threshold missed slow drifts); (2) no progress: no new can in a tray / sorted block for no_progress_s seconds (audit of seeds 300411 / 300412:
-# the policy loops over futile grasps instead of standing still). Evidence (audit 22/11,
-# docs/reports): M* 60k failures in W1 / W2 are stalls (the robot holds a can still above the can tray / never starts), not wrong moves.
+# threshold missed slow drifts); (2) no progress: no new task sub-goal completed for no_progress_s seconds.
 tasks:
   W1: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 20.0, first_progress_s: 20.0}
   W2: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 20.0, first_progress_s: 20.0}
-  # C2: only the no-progress trigger (the normal flow waits still while the person lifts objects); evidence: B3 audit, repeated sweeps at a
-  # cloth height above the wipe threshold, dust 16 -> 16
-  C2: {idle_s: 1000000.0, still_radius_m: 0.02, min_t_s: 10.0, no_progress_s: 12.0, first_progress_s: 30.0}   # a takeover at 50 s left only 20 s (limit 70 s); the first wipe starts at ~14 s, so the timer only runs after the first dust change
+  W3: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 18.0, first_progress_s: 18.0, monitor: stages}
+  # C2: only the no-progress trigger (the normal flow waits still while the person lifts objects); repeated sweeps at a
+  # cloth height above the wipe threshold leave dust unchanged
+  # 50/QĐ-HL (04/12/2026): + wrong state 'dropped brush' (out of the gripper, not held by the person) for drop_wrong_state_s =
+  # 5 control ticks, so a release during a hand-to-hand return (the person grasps first) never counts
+  C2: {idle_s: 1000000.0, still_radius_m: 0.02, min_t_s: 10.0, no_progress_s: 12.0, first_progress_s: 30.0, drop_wrong_state_s: 0.25,
+      monitor: stages, keep_progress_rules: true}   # 50/QĐ-HL: + wipe stage (stage_monitor), no-progress kept for the handover
+  C4: {idle_s: 6.0, still_radius_m: 0.02, min_t_s: 5.0, no_progress_s: 16.0, first_progress_s: 16.0, monitor: stages}
+  I1: {idle_s: 7.0, still_radius_m: 0.02, min_t_s: 6.0, no_progress_s: 16.0, first_progress_s: 18.0, monitor: stages}
+  I2: {idle_s: 5.0, still_radius_m: 0.02, min_t_s: 6.0, no_progress_s: 14.0, first_progress_s: 14.0, monitor: stages}
+  C1: {idle_s: 7.0, still_radius_m: 0.02, min_t_s: 6.0, no_progress_s: 20.0, first_progress_s: 22.0}
+# 49/QĐ-HL (03/12/2026): `monitor: stages` = the task-state supervisor tools/stage_monitor.py replaces the stall /
+# no-progress rules for that task (user 03/12: "phải theo dõi cái trạng thái"). The policy keeps control until a stage the
+# robot is responsible for is overdue or the state is one the expert never produces; then the expert takes over from it.
+stage_monitor:
+  # 49/QĐ-HL bản 3 (04/12/2026, user 04/12 "đứng yên lâu trước khi expert hành động"): limit = the longest duration of that
+  # stage in the expert demonstrations + 0.5 s (one 10-step action chunk: the policy replans every 0.5 s). Was 2 x longest
+  # (bản 2), which let the policy stand still 6-9 s before the takeover (pilot v2: C4 300007 8.65 s, I1 300006 6.7 s).
+  # Longest durations: hrc-ds-1.0 D_forecast train, N1 nominal, from the episode events (03/12/2026; n / median / p95 / max s):
+  #   C4.deliver 258 / 4.35 / 4.65 / 4.80   C4.clear 258 / 0.45 / 0.51 / 0.80
+  #   I1.prepare 318 / 1.43 / 3.35 / 3.50   I1.place_cup 405 / 2.10 / 2.75 / 4.45
+  #   I2.serve 96 / 0.44 / 1.17 / 1.51 (pointing complete -> robot holds the cake; 15 eps took it before)
+  #   I2.place 96 / 4.78 / 5.66 / 6.00 (cake grasped -> success)
+  #   W3.pick 186 / 2.75 / 14.81 / 17.45    W3.pack 120 / 4.90 / 20.02 / 23.40
+  limits_s: {C4.deliver: 5.3, C4.clear: 1.3, I1.prepare: 4.0, I1.place_cup: 4.95, I2.serve: 2.0, I2.place: 6.5,
+             W3.pick: 17.95, W3.pack: 23.9, C2.wipe: 3.5}
+  # C2.wipe (50/QĐ-HL, 04/12/2026): object lifted 7 cm -> dust under it gone, C2 expert on N1 nominal train seeds 300000-300015
+  # (16/16 succeeded; n 32, median 2.55 s, max 3.00 s) + 0.5 s. The empty-carry rule is off for C2: that expert itself moves
+  # with a closed empty gripper at travel height in all 16.
+  # still rule (bản 3): the TCP stays in a still_radius_m ball while a stage is open longer than the expert ever does + 0.5 s.
+  # Expert longest still per stage, 30 accepted train seeds per task re-run in sim 04/12/2026 (median / p95 / max s; all 120
+  # expert episodes succeeded, none fired a wrong state): C4.deliver 1.50/1.55/1.55, C4.clear 0.35/0.43/0.45,
+  # I1.prepare 2.45/3.04/3.05, I1.place_cup 0.60/0.94/1.15, I2.place 0.25/0.35/0.40, W3.pick 1.15/1.83/2.15,
+  # W3.pack 0.80/2.54/3.15. I2.serve never opened in those 30 (the expert took the cake before the pointing ended): no still rule.
+  still_s: {C4.deliver: 2.05, C4.clear: 0.95, I1.prepare: 3.55, I1.place_cup: 1.65, I2.place: 0.9, W3.pick: 2.65, W3.pack: 3.65}
+  # wrong states (the expert never produces them): empty closed gripper above TRAVEL_Z - 0.05 m for 0.5 s; C4 holding a part
+  # whose socket the person has not offered for 1.0 s. Times: 0.5 s = gripper close dwell 0.3 s (station.yaml) + 0.2 s.
+  empty_carry_below_travel_m: 0.05
+  empty_carry_s: 0.5
+  # 50/QĐ-HL (04/12/2026): I1 wrong state = a robot geom touches a cup the robot does not hold for cup_touch_s. The expert's longest
+  # continuous touch, 20 accepted I1 train seeds re-run 04/12: 0.05 s (one control tick, fingers closing on the cup before attach).
+  # Limit = 0.05 + 2 ticks (0.1 s) margin against a one-tick graze; early enough to hand over before a knocked cup tips (R2:
+  # 21/27 failed I1 takeovers started from a tipped cup).
+  cup_touch_s: 0.15
+  wrong_part_s: 1.0
+  still_radius_m: 0.02           # same still ball as the stall rule of 40/QĐ-HL (tasks.*.still_radius_m)
 group: DAG
+# 27/QĐ-KT #20 (12/12/2026, user: 'tiếp quản cách A'; HG-DAgger, Kelly et al. 2019): rules = take over when a rule fires
+# (40/49/50/QĐ-HL); failure_only = run the policy to the end with the rules only recorded, collect nothing on a success,
+# replay a failure on the same seed and take over at the first tick a rule fired (none: last progress tick + 1 s).
+# Pod pilot 12/12 with 'rules': takeover share minus failure share 0.65 (I1), 0.43 (I2), 0.81-0.90 (W1).
+takeover: failure_only
+# 28/QĐ-KT sửa đổi 4 (12/12/2026): per-cell exceptions of the collection gate (workstation/rent/dag_check.py) and of the seed
+# sizing (run_ft3_pod.sh). R/W3: the reactive W3 takeover expert touches the person while evading when the policy left the robot
+# near the person (pod pilot 12/12: 1/5 accepted; same with and without 27/QĐ-KT #19); grade-C episodes are filtered anyway.
+# R/C1: the 8-seed pilot gave a single takeover, so its pilot is 3 chunks.
+gate_exceptions:
+  R/W3: {min_accept: 0.15, acceptance: 0.20}
+pilot_chunks:
+  R/C1: 3
+# 27/QĐ-KT #14 (12/12/2026): stage limits for takeovers by the REACTIVE expert (--expert-mode observed, R-ACT). Same rule as
+# above (longest duration of the expert that takes over + 0.5 s), measured on that expert: tools/stage_monitor.py run passively
+# on the observed-mode expert, N1 nominal train seeds 300000-300007, 8/8 successes per task (12/12 05:36; longest stage open /
+# still s): I2.serve 3.79 / 2.04, I2.place 3.00 / 0.35, I1.prepare 2.70 / 2.35, I1.place_cup 2.40 / 0.80, C4.deliver 5.10 / 1.55,
+# C4.clear 0.40 / 0.35, W3.pick 9.60 / 1.75, W3.pack 15.30 / 1.20, C2.wipe 2.60 / 0.55. Limit = max(the forecast-expert limit,
+# reactive longest + 0.5 s): only I2.serve (2.0 -> 4.29) and C4.deliver (5.3 -> 5.6) change. With the forecast limits every R-ACT
+# I2 rollout was taken over at serve + 2.0 s (laptop dry run 4/4), before the reactive expert itself would have picked.
+stage_monitor_observed:
+  limits_s: {C4.deliver: 5.6, C4.clear: 1.3, I1.prepare: 4.0, I1.place_cup: 4.95, I2.serve: 4.29, I2.place: 6.5,
+             W3.pick: 17.95, W3.pack: 23.9, C2.wipe: 3.5}
+  still_s: {C4.deliver: 2.05, C4.clear: 0.95, I1.prepare: 3.55, I1.place_cup: 1.65, I2.place: 0.9, W3.pick: 2.65, W3.pack: 3.65}
+  empty_carry_below_travel_m: 0.05
+  empty_carry_s: 0.5
+  cup_touch_s: 0.15
+  wrong_part_s: 1.0
+  still_radius_m: 0.02

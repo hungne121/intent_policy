@@ -8,7 +8,7 @@
 #
 # Sources
 #  - rigid_penetration_m: measured 17/11 06:5x, every HRC scene, free objects resting on the table / trays for 2 s with
-#    the scene's solref / solimp: max steady penetration 0.37 mm (outputs/diag/qd59/rest_penetration.py). Deeper =
+#    the scene's solref / solimp: max steady penetration 0.37 mm (outputs/_archive/diag/qd59/rest_penetration.py). Deeper =
 #    real interpenetration, not solver compliance. Rounded up to 0.5 mm.
 #  - human_force_n: ISO/TS 15066:2016 Annex A, quasi-static contact, hand / fingers: 140 N (lowest body-region value
 #    for the hand; the person touches objects only with the hand in these tasks).

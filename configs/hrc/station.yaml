@@ -10,7 +10,7 @@ human_held_object_frame: world      # 61/QĐ-DL 08:3x: "hand" tried on W3 (3/4 f
 # 68/QĐ-DL A (18/11/2026): the recorded scene cameras (observation.images.<name>, configs/hrc/collection.yaml
 # `cameras`), the SAME for all 10 tasks, train and test. sim_env.fix_recorded_cameras sets them LAST from here (after
 # every per-task scene / cam= override), so no task can change them; `wrist` = configs/scene/common.yaml cameras.wrist
-# (gripper-mounted, unchanged), re-applied the same way. Chosen by the user from outputs/diag/cam_layout_1118 (layout L).
+# (gripper-mounted, unchanged), re-applied the same way. Chosen by the user from outputs/_archive/diag/cam_layout_1118 (layout L).
 recorded_cameras:
   front_oblique: {pos: [1.35, 0.35, 1.70], target: [0.30, -0.20, 0.90], fovy: 60}      # oblique, on the person's right
   overhead_oblique: {pos: [0.30, 0.35, 1.80], target: [0.30, -0.18, 0.70], fovy: 62}   # 'centre low' overhead (~64 deg down)
@@ -69,9 +69,53 @@ predictive_avoidance:
   wait_cost_s: 4.0                   # cost of waiting in place with no operation scheduled
   hysteresis_s: 0.3                  # keep the current plan unless another is cheaper by this much (6 ticks)
   retreat_judged_from_s: 0.3
+  min_base_radius_m: 0.20            # 28/11 agent IW (W3 400009): evade / base-side goals kept this far from the robot base (IK misses closer)
+  evade_rise_z_m: 0.76               # 28/11 agent IW (W1 300820): an empty-gripper evade from below this TCP height rises first (can top + 6.7 cm)
+  safety_filter:                     # ADR-DL-03 (29/11): CBF / safe-set velocity filter on every W command, whole arm + held object,
+    enabled: true                    #   person joint velocities (Liu and Tomizuka 2014; Ferraguti et al. 2019; ISO/TS 15066 SSM)
+    d_min_m: 0.03                    #   barrier boundary: robot-arm separation kept
+    alpha_s: 4.0                     #   1/s: separation may shrink at most alpha (d - d_min) faster than the arm approaches
+    range_m: 0.40                    #   distance query bound
+    v_max_m_s: 0.45                  #   filtered speed cap (escape first)
+    lookahead_s: 0.25                #   the filtered velocity becomes a goal this far ahead for the Cartesian controller
+  approach_limit: false              # ADR-DL-02 (29/11 09:35): W2 x 4 with it + human_caution: 0/8, time_limit 6/8 (robot slowed + person paused
+                                     #   wait on each other), contacts unchanged (outputs/hrc_ds_1_0/adr_w_1129) -> off, kept for the next attempt
+  approach_floor_m: 0.03             # ADR-DL-02 (29/11): approach speed limit v <= sqrt(2 a (d - floor)) towards the observed arm (ISO/TS 15066 5.5.4)
+  reflex_m: 0.08                     # QD-DL-79: closer than this to the OBSERVED arm, an evade never heads towards it; it backs straight away
+                                     #   (W1 400001 tick 251-258: hand moving away, robot evade closed 5 cm -> contact; first 0.3 s of an evade is not judged)
   dwell_s: {close: 0.3, open: 0.5}   # gripper close / open times (close_on, open_gripper 10 ticks)
   ik_tol_m: 0.005
   ssm_reaction_s: 0.05               # 58/QĐ-DL: robot reaction time T_r = one 20 Hz control tick; S_h = v_hand (T_r + v_robot / work_accel) (ISO/TS 15066:2016)
+
+# QD-DL-78 (28/11/2026): velocity speed-and-separation monitoring for every expert, replacing the fixed 8-10 cm stop
+# rule (follow_keep_clear + safety_band; W clearance_m). Protective distance S = floor + v_h (T_r + T_s), T_r =
+# predictive_avoidance.ssm_reaction_s, T_s = robot speed / work_accel (ISO/TS 15066:2016 clause 5.5.4; Marvel and
+# Norcross 2017). Off = the 56/57/QĐ-DL rules exactly. Probe 25/11 (outputs/hrc_ds_1_0/so_nguoi_1125): W1 at 4 cm
+# gains ~2.4 s, I1 yields stop-go 3-8 times per episode with 0 contacts.
+ssm_v2:
+  follow: false                      # I / C tasks (forecast_planner.follow_step, Episode.goto default, I1 ready point).
+                                     #   Probe 28/11 (outputs/hrc_ds_1_0/ssm_1128, I1 x 3 seeds): no time gain (+0.7 / -0.1 / -0.05 s),
+                                     #   yields 2-7 -> 6-8, holds 2-7 -> 9-17 (more stop-go): kept off
+  avoid: false                       # W tasks (predictive_avoidance floor 8 -> 4 cm). Probe 28/11 W1 x 4: -0.2 / -1.7 / -6.7 / -0.45 s
+  floor_m: 0.04                      # min separation kept from a still person (= emergency_clear_m; user 27/11 'giữ sàn 4 cm')
+  follow_goal_clear_m: 0.06          # FOLLOW goal boundary = floor + safety_band (was 0.10): I1 waits closer (76/QĐ-DL item 2)
+
+# QD-DL-79 (28/11/2026): simulated-person caution in W1/W2. The hand pauses in place while the robot is closer than
+# pause_m to the arm AND the next scripted palm step moves towards the robot; it goes on once clear or after max_pause_s.
+# Off = the old person exactly. Source: people slow / wait near a moving robot (Lasota and Shah 2015).
+human_place_wait:                    # ADR-DL-03 (29/11): the person holds the object above its drop point while the robot TCP is
+  enabled: true                      #   within radius_m of it (horizontal), at most max_s; only the shared-tray tasks
+  tasks: [W1, W2]
+  radius_m: 0.10
+  max_s: 3.0
+
+human_caution:
+  enabled: false                     # ADR-DL-02 (29/11 09:35): off again (W2 0/8, time_limit 6/8 with it); was: on again with the robot approach limit; trial 2: ~half of the W contacts
+                                     #   were the hand moving into a still / slow robot (W2 300001: gripper opening, hand 0.5 m/s into it).
+                                     #   28/11 alone it did nothing for W1 (the robot was the one closing in)
+  tasks: [W1, W2, W3]
+  pause_m: 0.08                      # = predictive_avoidance.clearance_m (old W stop distance)
+  max_pause_s: 3.0                   # no deadlock with a robot that waits for the person
 
 # QD64: measured contact-stiffness pilot, NOT a change to acceptance thresholds.
 contact_solver:

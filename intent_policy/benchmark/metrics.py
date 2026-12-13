@@ -170,7 +170,7 @@ def rsp(r) -> dict:
             continue                                     # no human cue in this round: Rsp not defined
         if tresp is None:
             missing.append(x['round_id'])
-        elif tresp < tt:
+        elif tresp < tt and r.get('rsp_rule') != 'signed':
             invalid.append(x['round_id'])                # detector contract broken; never a negative Rsp
         else:
             vals.append(tresp - tt); ok.append(x['round_id'])

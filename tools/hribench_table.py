@@ -6,11 +6,12 @@ Reads every episodes.jsonl below the directories (tools.eval_policy output), gro
 Verification status (17/QĐ-KT): the formulas of HRIBench (arXiv:2607.13056, v1) are NOT published (Appendix A is missing from the arXiv PDF and
 HTML, no official evaluator found). Therefore:
   * CSR, CT, Rsp, OC, CFR, DSR: names match the paper, formulas are the project's (intent_policy/benchmark/metrics.py episode_metrics); labelled UNVERIFIED.
-  * TSync: "HRIBench-inspired, event-based implementation (MAD-TN grounded)", contract of 18/QĐ-KT (locked 19/11/2026 21:13 before any TSync value of
-    M0 / M1-noH / M* was seen): per required step s (steps_required minus steps satisfied at t <= 0.1 s) the round of that step gives
-    Delta = t_R_ready - t_H_ready, e = max(Delta - u, 0) (l = -inf), score = exp(-e / tau); a step without a round or without both times scores 0;
-    episode TSync = mean over the steps; a task with no measurable round in any episode is N/A. Main u = 0.5 s, tau = 1.0 s (agent-set numbers, no
-    literature value); sensitivity u {0.25, 0.5, 1.0} x tau {0.5, 1.0, 2.0} always reported.
+  * TSync: "HRIBench-inspired, event-based implementation (MAD-TN grounded)". v2 = QĐ-KT-19 (23/11/2026): per required step s (steps_required minus steps
+    satisfied at t <= 0.1 s) the round of that step gives t_H = t_H_ready (the person finishes their step) and t_R = the time the robot finishes the
+    step (steps_done); score = exp(-max(t_R - t_H - u, 0) / tau); a round without t_H_ready is n/a, a step the robot never finished scores 0; episode
+    TSync = mean over the rounds; a task with no measurable round in any episode is N/A. Main u = 0.5 s, tau = 1.0 s (agent-set numbers, no
+    literature value); sensitivity u {0.25, 0.5, 1.0} x tau {0.5, 1.0, 2.0} always reported. v1 (18/QĐ-KT, t_R = robot waiting pose) is
+    intent_policy.benchmark.tsync.tsync_event_v1.
   * HCS (the project's N_safe / N differs from the paper's Human Contact Safety), IR (not implemented), CIR (no contradictory instructions in these
     tasks): N/A, never 0.
 Timeouts and failures stay in CSR / CFR; metrics not applicable are n/a (17/QĐ-KT 6)."""
@@ -21,7 +22,7 @@ import numpy as np
 
 from intent_policy.benchmark import metrics as M
 
-VERSION = 'hribench_table 1.0 (2026-11-19)'
+VERSION = 'hribench_table 1.1 (2026-11-23, TSync v2 = QĐ-KT-19)'
 U_MAIN, TAU_MAIN = 0.5, 1.0
 GRID = [(u, t) for u in (0.25, 0.5, 1.0) for t in (0.5, 1.0, 2.0)]
 rng = np.random.default_rng(0)

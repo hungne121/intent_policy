@@ -14,6 +14,11 @@ import numpy as np
 from intent_policy.data.dataset_schema import features, HISTORY, HORIZONS, N_JOINTS
 
 
+import yaml as _yaml
+from intent_policy.shared.sim_env import ROOT as _ROOT
+LANG = _yaml.safe_load((_ROOT / 'configs/hrc/collection.yaml').read_text()).get('language_tasks') or {}
+
+
 class LeRobotRecorder:
     def __init__(self, root, repo_id, fps, cameras, image_hw, robot_type):
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
@@ -30,7 +35,8 @@ class LeRobotRecorder:
     # -------------------------------------------------------------- per episode
     def start_episode(self, ep):
         self.episode = ep
-        self.task_string = ep.task
+        lang = LANG if LANG.get('enabled') else {}        # QD-DL-77 (6): language instruction for VLA baselines
+        self.task_string = (lang.get('text') or {}).get(ep.task, ep.task)
         self.frames = 0
 
     def add_frame(self, ep, action):

@@ -57,7 +57,9 @@ def test_round_timing(c4_episode):
     prev_done = 0.
     for r in rec['rounds']:
         assert r['t_trigger'] is not None and r['t_response'] is not None and not r['response_missing']
-        assert r['t_response'] >= r['t_trigger']                       # Rsp never negative (11/QĐ-KT C4)
+        if rec.get('rsp_rule') != 'signed':
+            assert r['t_response'] >= r['t_trigger']                   # Rsp never negative (11/QĐ-KT C4)
+        # 24/QĐ-KT bản 2: signed Rsp = useful-action onset - trigger (< 0 = anticipated), checked through the onset below
         assert prev_done <= r['t_trigger'] <= done[r['step']]          # the pair belongs to this round
         a = rec['anticipation'][r['round_id']]
         assert a['t_useful_onset'] is not None and a['t_useful_onset'] <= r['t_response']

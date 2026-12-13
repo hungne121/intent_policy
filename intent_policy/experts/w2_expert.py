@@ -34,7 +34,7 @@ class Expert(BaseExpert):
     def run(self):
         ep = self.ep
         yield from self.avoid.run(self)
-        yield from ep.goto(HOME, 'home')
+        yield from self.avoid.go_home(HOME)          # ADR-DL-03: home move through the safety filter
         ep.phase = 'done'
 
     def success(self):

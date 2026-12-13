@@ -148,6 +148,9 @@ def make(task, human_model=None):
         for i,y in enumerate([-.14,.13]): tray('box'+str(i),.10,y,.07,.09)
         for i,(x,y) in enumerate([(.30,-.18),(.43,-.15),(.30,-.04),(.44,-.02),(.30,.10),(.43,.12)]):
             obj('item'+str(i),x,y,'box',(.018+.003*(i%2),.025,.02),['red','blue','green','yellow','brown','white'][i])
+    for name, col in ((base.get('collision_override') or {}).get(task) or {}).items():   # 13/12: physics-only shape (common.yaml)
+        if name in objects:
+            objects[name]['collision'] = dict(col)
     scene['objects'], scene['decor'] = objects, decor
     root = ET.fromstring(build_scene_xml(scene))
     align_robot_station(root)

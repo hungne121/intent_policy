@@ -2,7 +2,7 @@ scenario: c4_waste_sort
 overrides:
   # v11 redesign (docs/ho_so/01_thu_du_lieu/dac_ta_v11/C4.md bản 2, 49/QĐ-DL, 06/11/2026): 3 items of each kind, one
   # kind per round; the tray set down in front of the body centre, the robot waits by it and takes it away once the
-  # kind is done. Layout values are design values checked by the geometry probe (outputs/diag/c4_v11_2026-11-06/).
+  # kind is done. Layout values are design values checked by the geometry probe (outputs/_archive/diag/c4_v11_2026-11-06/).
   scene:
     grasp_hold_squeeze_m: 0.0
     human:

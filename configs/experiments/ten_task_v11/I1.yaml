@@ -16,7 +16,7 @@ overrides:
     sequence:
       # 49/QĐ-DL Q2 (06/11): the coaster stack at the human's right, beyond the robot's reach. v9 row (x 0.34 / 0.45 /
       # 0.56, y -0.28): forearm 4.6 / 9.8 mm into the torso above / at CO1, the rest hand 1.8 mm into CO3. This row
-      # (geom_probe.py 06/11 19:3x, outputs/diag/i1_v11_2026-11-06): arm clear of the body by >= 104 mm at every
+      # (geom_probe.py 06/11 19:3x, outputs/_archive/diag/i1_v11_2026-11-06): arm clear of the body by >= 104 mm at every
       # approach / reach pose, rest hand > 30 mm from every coaster, hand 19-20 mm from the next coaster still there
       items:
       - cup: C1

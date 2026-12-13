@@ -150,6 +150,14 @@ def main():
     p.add_argument('--video-backend', default=None, help='torchcodec | pyav (LeRobot default if unset)')
     p.add_argument('--init-from', type=Path, default=None, help='37/QĐ-HL fine-tune: pretrained_model folder; weights, normalisation and forecast statistics are those of the checkpoint (not recomputed)')
     p.add_argument('--lr', type=float, default=None, help='fine-tune learning rate; the backbone lr keeps the recipe ratio (0.1)')
+    p.add_argument('--lr-backbone', type=float, default=None, help='override vision backbone lr explicitly')
+    p.add_argument('--lr-schedule', default='constant', choices=['constant', 'cosine', 'cosine_ratio'],
+                   help='LR schedule. cosine: CosineAnnealingLR with ONE eta_min = 0.1 x backbone lr for every group (old runs); '
+                        'cosine_ratio (KT-27 / 12/12): every group decays by cosine to --lr-final-ratio x its own start lr')
+    p.add_argument('--lr-final-ratio', type=float, default=0.1, help='cosine_ratio: final lr / start lr (1e-4 -> 1e-5 = 0.1)')
+    p.add_argument('--keep-episodes', type=Path, default=None,
+                   help='28/QĐ-KT sửa đổi 9: JSON {"<dataset>": {"train": [...], "val": [...]}}; only these episode_index rows are '
+                        'sampled / validated (normalisation stats stay those of the whole train split)')
     p.add_argument('--resume', action='store_true', help='continue from the newest numbered checkpoint in --output-dir')
     a = p.parse_args()
 
@@ -184,16 +192,6 @@ def main():
     if missing_val:
         raise SystemExit(f'validation lacks training tasks: {sorted(missing_val)}')
 
-    ep_col = np.asarray(train_ds.hf_dataset.with_format('numpy', columns=['episode_index'])['episode_index'])
-    weights = frame_weights(ep_col, tr_meta, tr['sampling'], tr.get('group_weights'), tr.get('mix'))
-    gen = torch.Generator().manual_seed(seed)
-    sampler = torch.utils.data.WeightedRandomSampler(torch.as_tensor(weights, dtype=torch.double), len(train_ds),
-                                                     replacement=True, generator=gen)
-    lk = dict(batch_size=int(tr['batch_size']), num_workers=int(tr['num_workers']), pin_memory=a.device == 'cuda',
-              persistent_workers=int(tr['num_workers']) > 0)
-    train_loader = torch.utils.data.DataLoader(train_ds, sampler=sampler, drop_last=True, **lk)
-    val_loader = torch.utils.data.DataLoader(val_ds, shuffle=False, drop_last=False, **lk) if val_ds else None
-
     policy = HRIACTPolicy(cfg).to(a.device)
     # M* (19/QĐ-HL): decision-window mask per dataset row (sidecar events), diagnostics + stop rule from the policy yaml
     from intent_policy.policies.decision_windows import decision_mask
@@ -211,6 +209,74 @@ def main():
             full[idx] = m
             masks[nm] = torch.as_tensor(full)
         print('decision-window share per task', json.dumps(mask_share), flush=True)
+        # 30/11 decision-loss study: per-frame weights w_t of the train split (tools/decision_weights.py). The loss uses
+        # w = 1 + alpha m with m = w_t - 1 and alpha = 1 (config check below); val diagnostics keep the window mask.
+        if dl_on and cfg.decision_loss.get('weight_file'):
+            assert float(cfg.decision_loss['alpha']) == 1.0, 'weight_file needs decision_loss.alpha 1.0 (w_t is the weight)'
+            wf = np.load(cfg.decision_loss['weight_file'])
+            wt = torch.ones(len(masks['train']))
+            wt[torch.as_tensor(wf['index'], dtype=torch.long)] = torch.as_tensor(wf['w'])
+            masks['train_w'] = wt - 1.0
+            if 'logits' in wf.files:     # per-minibatch softmax weights (Wen et al. 2021): w_i = B softmax(logit_i) in the batch
+                lg = torch.zeros(len(masks['train']))
+                lg[torch.as_tensor(wf['index'], dtype=torch.long)] = torch.as_tensor(wf['logits'])
+                masks['train_logits'] = lg
+            print(f"decision weights {cfg.decision_loss['weight_file']}: mean {float(wf['w'].mean()):.3f} max {float(wf['w'].max()):.3f}", flush=True)
+
+    ep_col = np.asarray(train_ds.hf_dataset.with_format('numpy', columns=['episode_index'])['episode_index'])
+    keep = json.loads(a.keep_episodes.read_text())[dname] if a.keep_episodes else None
+    if keep is None:
+        weights = frame_weights(ep_col, tr_meta, tr['sampling'], tr.get('group_weights'), tr.get('mix'))
+    else:                                   # task-balanced over the kept episodes only; other frames are never drawn
+        km = np.isin(ep_col, np.asarray(keep['train'], dtype=ep_col.dtype))
+        weights = np.zeros(len(ep_col))
+        weights[km] = frame_weights(ep_col[km], tr_meta, tr['sampling'], tr.get('group_weights'), tr.get('mix'))
+        weights = weights / weights.sum()
+        print(f'keep-episodes {a.keep_episodes}: train {len(set(ep_col[km].tolist()))} ep / {int(km.sum())} fr', flush=True)
+    # 01/12 active-motion / non-idle sampling: downweight stationary non-decision frames inside each task while preserving
+    # task-balanced total weight so the policy sees ~2x more active manipulation & decision frames per step.
+    idle_w = (cfg.decision_loss or {}).get('idle_sample_weight')
+    if idle_w is not None and float(idle_w) < 1.0:
+        vel_th = float((cfg.decision_loss or {}).get('idle_vel_thresh', 0.02))
+        act_th = float((cfg.decision_loss or {}).get('idle_act_thresh', 0.02))
+        cols = train_ds.hf_dataset.with_format('numpy', columns=['index', 'observation.state', 'action'])
+        ridx = np.asarray(cols['index']).reshape(-1)
+        st_arr = np.asarray(cols['observation.state'], dtype=np.float32)
+        ac_arr = np.asarray(cols['action'], dtype=np.float32)
+        dec_row = masks['train'].numpy()[ridx] if 'train' in masks else np.zeros(len(ridx), bool)
+        idle = (
+            (~dec_row)
+            & (np.abs(st_arr[:, 6:12]).max(axis=1) < vel_th)
+            & (np.abs(ac_arr[:, :6] - st_arr[:, :6]).max(axis=1) < act_th)
+            & (np.abs(ac_arr[:, 6] - st_arr[:, 12]) < act_th)
+        )
+        task_arr = np.array([tr_meta[int(e)]['task_name'] for e in ep_col])
+        idle_stats = {}
+        for t in np.unique(task_arr):
+            tm = task_arr == t
+            orig_sum = float(weights[tm].sum())
+            weights[tm & idle] *= float(idle_w)
+            new_sum = float(weights[tm].sum())
+            if new_sum > 0:
+                weights[tm] *= orig_sum / new_sum
+            idle_stats[str(t)] = round(float((tm & idle).sum() / max(1, tm.sum())), 3)
+        weights = weights / weights.sum()
+        print(f'active-motion sampling idle_w={float(idle_w)} idle_frac={float(idle.mean()):.3f} per_task={json.dumps(idle_stats)}', flush=True)
+    gen = torch.Generator().manual_seed(seed)
+    sampler = torch.utils.data.WeightedRandomSampler(torch.as_tensor(weights, dtype=torch.double), len(train_ds),
+                                                     replacement=True, generator=gen)
+    lk = dict(batch_size=int(tr['batch_size']), num_workers=int(tr['num_workers']), pin_memory=a.device == 'cuda',
+              persistent_workers=int(tr['num_workers']) > 0)
+    train_loader = torch.utils.data.DataLoader(train_ds, sampler=sampler, drop_last=True, **lk)
+    val_lk = dict(batch_size=int(tr['batch_size']), num_workers=min(2, int(tr['num_workers'])),
+                  pin_memory=a.device == 'cuda', persistent_workers=False)
+    val_src = val_ds
+    if keep is not None and val_ds is not None:
+        ve = np.asarray(val_ds.hf_dataset.with_format('numpy', columns=['episode_index'])['episode_index']).reshape(-1)
+        rows = np.flatnonzero(np.isin(ve, np.asarray(keep['val'], dtype=ve.dtype)))
+        val_src = torch.utils.data.Subset(val_ds, rows.tolist())
+        print(f'keep-episodes: val {len(set(ve[rows].tolist()))} ep / {len(rows)} fr', flush=True)
+    val_loader = torch.utils.data.DataLoader(val_src, shuffle=False, drop_last=False, **val_lk) if val_ds else None
     # 32/QĐ-HL: actions of deliberately injected errors never enter the loss (config train.mask_injected, default off)
     inj = {}
     if tr.get('mask_injected'):
@@ -271,8 +337,16 @@ def main():
     if a.lr:
         cfg.optimizer_lr_backbone = a.lr * cfg.optimizer_lr_backbone / cfg.optimizer_lr
         cfg.optimizer_lr = a.lr
+    if a.lr_backbone is not None:
+        cfg.optimizer_lr_backbone = a.lr_backbone
     opt_cfg = cfg.get_optimizer_preset()
     optimizer = opt_cfg.build(policy.get_optim_params())
+    scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=int(tr['steps']), eta_min=0.1 * float(cfg.optimizer_lr_backbone)
+    ) if a.lr_schedule == 'cosine' else None)
+    if a.lr_schedule == 'cosine_ratio':
+        scheduler = torch.optim.lr_scheduler.LambdaLR(      # values bound as defaults: the names are reused later in main()
+            optimizer, lambda s, r=float(a.lr_final_ratio), n=max(int(tr['steps']), 1): r + (1. - r) * 0.5 * (1. + np.cos(np.pi * min(s, n) / n)))
     clip = float(tr.get('grad_clip_norm', opt_cfg.grad_clip_norm))
     scaler = torch.amp.GradScaler('cuda', enabled=tr['amp'])
     n_params = sum(p.numel() for p in policy.parameters())
@@ -300,6 +374,11 @@ def main():
         if a.device == 'cuda':
             torch.cuda.set_rng_state_all(st['rng']['cuda'])
         gen.set_state(st['rng']['sampler'])
+        if scheduler is not None:                        # 03/12/2026: the LR schedule is not in training_state.pt; replay it to `step`
+            for grp in optimizer.param_groups:           # (otherwise the cosine restarts from the base lr after every resume)
+                grp['lr'] = grp['initial_lr']
+            for _ in range(step):
+                scheduler.step()
         print(f'resumed from {ck} at step {step}; sampler starts a new draw (not bitwise replay)', flush=True)
     else:
         for f in ('train_log.jsonl', 'val_log.jsonl', 'diag_log.jsonl'):
@@ -312,7 +391,7 @@ def main():
     run_meta = dict(
         model=Path(a.policy_config).stem, policy_config_path=a.policy_config, train_config_path=a.train_config,
         policy_config=json.loads(json.dumps(asdict(cfg), default=str)), training=tr, seed=seed, dataset=dname,
-        init_from=str(a.init_from) if a.init_from else None, lr_override=a.lr, train_set=str(a.train_set), train_root=str(train_root), val_root=str(val_root) if val_ds else None,
+        init_from=str(a.init_from) if a.init_from else None, lr_override=a.lr, train_set=str(a.train_set), keep_episodes=str(a.keep_episodes) if a.keep_episodes else None, train_root=str(train_root), val_root=str(val_root) if val_ds else None,
         train_episodes=train_ds.meta.total_episodes, train_frames=train_ds.meta.total_frames,
         val_episodes=val_ds.meta.total_episodes if val_ds else 0, val_frames=val_ds.meta.total_frames if val_ds else 0,
         action_definition=ACTION_DEFINITION, normalization=dict(mapping={k: str(v) for k, v in cfg.normalization_mapping.items()},
@@ -320,7 +399,7 @@ def main():
         forecast_stats=fstats, decision_window_share=mask_share or None, diagnostics=diag_cfg, policy_inputs=list(cfg.input_features) + ([cfg.forecast_key, cfg.forecast_valid_key] if cfg.use_forecast else []),
         params=dict(total=n_params, trainable=n_train, used_by_continuous_act=n_used, forecast_encoder=n_fc),
         optimizer=dict(type='AdamW (LeRobot ACT preset)', lr=cfg.optimizer_lr, lr_backbone=cfg.optimizer_lr_backbone,
-                       weight_decay=cfg.optimizer_weight_decay, grad_clip_norm=clip, scheduler=None),
+                       weight_decay=cfg.optimizer_weight_decay, grad_clip_norm=clip, scheduler=None if scheduler is None else dict(type=a.lr_schedule, final_ratio=getattr(a, 'lr_final_ratio', None), steps=int(tr['steps']))),
         git_commit=git_commit(), created=datetime.now(timezone.utc).isoformat(),
         versions=dict(python=platform.python_version(), torch=torch.__version__, lerobot=getattr(lerobot, '__version__', '?')),
         device=torch.cuda.get_device_name(0) if a.device == 'cuda' else 'cpu')
@@ -403,12 +482,32 @@ def main():
     t0 = time.time()
     s0 = step
     while step < int(tr['steps']):
+        MASK_STATS = [0, 0]                      # masked samples, samples seen (forecast masking only)
         for b in train_loader:
             eps = b['episode_index']
             midx = b['index'].reshape(-1).cpu()
             b = mask_injected(preprocessor(b), 'train', midx)
+            # 01/12 decision-gated forecast dropout: randomly mask forecast on non-decision frames (m_t=0) while keeping
+            # 100% true forecast inside decision windows (m_t=1), curing over-conditioning without stealing L1 capacity.
+            nd_drop = float((cfg.decision_loss or {}).get('non_decision_forecast_drop', 0.0))
+            # 06/12 (TTR-KT-05 ablation): optional drop inside decision windows too; 0.0 (default) = decision-gated.
+            d_drop = float((cfg.decision_loss or {}).get('decision_forecast_drop', 0.0))
+            if (nd_drop > 0.0 or d_drop > 0.0) and cfg.use_forecast and 'train' in masks:
+                non_dec = ~masks['train'][midx]
+                r_ = torch.rand(len(midx))
+                drop = ((non_dec & (r_ < nd_drop)) | (~non_dec & (r_ < d_drop))).to(a.device)
+                MASK_STATS[0] += int(drop.sum()); MASK_STATS[1] += int(len(midx))   # 28/QĐ-KT sửa đổi 6: realised masked share
+                if drop.any():
+                    b[cfg.forecast_valid_key] = b[cfg.forecast_valid_key].clone()
+                    b[cfg.forecast_valid_key][drop] = 0.0
+                    b[cfg.forecast_key] = b[cfg.forecast_key].clone()
+                    b[cfg.forecast_key][drop] = 0.0
             if dl_on:
-                b['decision_mask'] = masks['train'][midx].to(a.device)
+                if 'train_logits' in masks:
+                    lg = masks['train_logits'][midx]
+                    b['decision_mask'] = (len(lg) * torch.softmax(lg, 0) - 1.0).to(a.device)
+                else:
+                    b['decision_mask'] = masks.get('train_w', masks['train'])[midx].to(a.device)
             with torch.autocast('cuda', dtype=torch.float16, enabled=tr['amp']):
                 loss, info = policy.forward(b)
             if inj:
@@ -423,6 +522,8 @@ def main():
             gn = torch.nn.utils.clip_grad_norm_(policy.parameters(), clip)
             scaler.step(optimizer)
             scaler.update()
+            if scheduler is not None:
+                scheduler.step()
             step += 1
             if stopping:
                 save(out / 'checkpoints' / f'{step:06d}', state=True)
@@ -451,7 +552,8 @@ def main():
                     print(f'TRAIN_COLLAPSE step {step}: {why}', flush=True)
                     raise SystemExit(3)
                 print(f'step={step} loss={row["loss"]:.4f} l1={row.get("l1_loss", float("nan")):.4f} '
-                      f'kld={row.get("kld_loss", float("nan")):.4f} steps/s={row["steps_per_s"]}', flush=True)
+                      f'kld={row.get("kld_loss", float("nan")):.4f} steps/s={row["steps_per_s"]}'
+                      + (f' masked_share={MASK_STATS[0] / max(MASK_STATS[1], 1):.4f}' if MASK_STATS[1] else ''), flush=True)
             if val_loader is not None and (step % int(tr['val_every']) == 0 or last):
                 v = validate()
                 with (out / 'val_log.jsonl').open('a') as f:

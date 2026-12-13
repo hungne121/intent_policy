@@ -17,7 +17,7 @@ train set of tools/build_train_set.py with D_observed|D_forecast/{train,val}) wi
                  hidden expert state or future ground truth
   stats          train set only: stats.json mean / std of observation.state and action equal a direct computation
 Writes <out>/check_train_data.json + .md.
-    ./run.sh -m tools.check_train_data --root outputs/diag/preview_d1_1118/ds --out outputs/diag/step2_1118/check_preview
+    ./run.sh -m tools.check_train_data --root outputs/_archive/diag/preview_d1_1118/ds --out outputs/_archive/diag/step2_1118/check_preview
 """
 import argparse
 import json

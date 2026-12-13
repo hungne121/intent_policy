@@ -2,7 +2,7 @@
 
 HRIBench-style metrics adapted for this project; not an exact reproduction of HRIBench.
 
-  ./run.sh tools/benchmark_report.py outputs/eval_closed_loop/<run_dir> [...] --out outputs/benchmark/<date>
+  ./run.sh tools/benchmark_report.py outputs/ket_qua_giai_doan_1/3_danh_gia/closed_loop_1119/<run_dir> [...] --out outputs/benchmark/<date>
 Each argument is an eval output dir; every episodes.jsonl below it is one run, labelled <model>_step<N>_n<k> from its
 tags (folder name otherwise). Writes results_per_episode.jsonl, results_per_task.json, results_summary.json and
 REPORT.md (main table = macro over tasks, pooled secondary; split by N1/N5/N6, role group, task, case; numerator /
@@ -28,7 +28,8 @@ DEFAULT_PAIRS = (('m1', 'm0'), ('m1', 'm1_noh'))
 
 def run_label(rec, folder):
     if rec.get('model') is not None and rec.get('step') is not None:
-        return f"{rec['model']}_step{rec['step']}_n{rec.get('n_action_steps')}"
+        fc = rec.get('forecast_condition')                # 05/12: masked / delayed runs of the same checkpoint get their own label
+        return f"{rec['model']}_step{rec['step']}_n{rec.get('n_action_steps')}" + ('' if fc in (None, 'true') else f'_{fc}')
     return folder.name
 
 

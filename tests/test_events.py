@@ -9,7 +9,7 @@ from intent_policy.shared.events import CFG, EventDetector, detector
 from intent_policy.shared.sim_env import TRAVEL_Z
 
 
-TEXT_KEYS = {'version', 'reason', 'objects', 'hand_geom_words', 'robot_finger_bodies', 'grasp_geom'}
+TEXT_KEYS = {'version', 'reason', 'objects', 'hand_geom_words', 'robot_finger_bodies', 'grasp_geom', 'xy_rule', 'tsync_rule', 'rsp_rule', 'ct_start_rule', 'ssm_speeds', 'onset_rule'}
 
 
 def _walk(x, key=None):
@@ -92,10 +92,11 @@ def test_i1_not_prepared(case):
     """Wrong placement / not yet stable: the person must not start."""
     gap = (.085 - 2 * .034) / 2
     tcp, kw, held, cup0 = [.24, .08, TRAVEL_Z], {}, None, (.24, .08, .665)
-    if case == 'xy': tcp[0] += 1.2 * gap                          # a finger would land on the cup
+    hand = .085 / 2                                              # 21/QĐ-KT: the cup centre must lie under the open hand
+    if case == 'xy': tcp[0] += 1.2 * hand                         # beyond the open hand: not over that cup
     if case == 'below_grasp': tcp[2] = .665 + .02                 # lower than the grasp height: into the cup
     if case == 'resting_high': tcp[2] = .825                      # at / above the rest height
-    if case == 'speed': kw['speed'] = 1.5 * np.sqrt(2 * gap)      # passing over: cannot stop aligned
+    if case == 'speed': kw['speed'] = 1.5 * np.sqrt(2 * hand)     # passing over: cannot stop over the cup
     if case == 'closed': kw['opening'] = .06                      # fingers narrower than the cup
     if case == 'held': held = 'cup1'
     if case == 'cup_served':              # cup0 already on a coaster spot (off the plate), robot retreated above it
@@ -294,7 +295,8 @@ def test_metric_record_i1_round():
     ep.objects['cup0'] = [.155, -.08, .623 + COASTER_T / 2 + .037 + .008]; ep.held = None; ep.step(None)   # t 0.25 step done
     rec = metric_record(ep, True, 0.25, {'contact_classes': {}, 'fault': None})
     assert METRIC_KEYS <= set(rec)
-    assert rec['t_R_ready'][0] == .1 and rec['t_H_ready'][0] == .15 and rec['t_trigger'][0] == .15 and rec['t_response'][0] == .2
+    # 22/QĐ-KT: robot ready = the robot FINISHED its part (cup on the coaster, t 0.25), person ready = coaster placed (t 0.15)
+    assert rec['t_R_ready'][0] == .25 and rec['t_H_ready'][0] == .15 and rec['t_trigger'][0] == .15 and rec['t_response'][0] == .2
     assert rec['steps_required'] == ['cup_on_coaster2', 'cup_on_coaster1', 'cup_on_coaster0']
     assert rec['steps_done'] == [['cup_on_coaster2', .25]] and not rec['disrupted'] and not rec['human_robot_contact']
     assert rec['min_robot_person_m'] == .3 and rec['tracker_error'] is None

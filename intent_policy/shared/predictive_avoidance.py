@@ -29,8 +29,8 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
-from intent_policy.shared.sim_env import STATION, DT, BASE_XY, JOINTS
-from intent_policy.shared.cartesian_controller import WORK_SPEED, WORK_ACCEL, VERTICAL_PHASES
+from intent_policy.shared.sim_env import STATION, DT, BASE_XY, JOINTS, GRIP_OPEN
+from intent_policy.shared.cartesian_controller import WORK_SPEED, WORK_ACCEL, VERTICAL_PHASES, work_speed
 
 CFG = STATION['predictive_avoidance']
 CLEAR = float(CFG['clearance_m'])
@@ -47,8 +47,22 @@ DWELL = {k: float(v) for k, v in CFG['dwell_s'].items()}
 IK_TOL = float(CFG['ik_tol_m'])
 RETREAT_FROM = float(CFG['retreat_judged_from_s'])
 SSM_REACTION = float(CFG['ssm_reaction_s'])
+SSM_V2 = STATION['ssm_v2']                       # QD-DL-78: floor 4 cm instead of clearance_m 8 cm when enabled
+
+
+def clear_floor():
+    return float(SSM_V2['floor_m']) if SSM_V2['avoid'] else CLEAR
 UP, BACK, MAX_Z = (float(CFG['reroute'][k]) for k in ('up_m', 'back_m', 'max_z_m'))
 CHECK_T = np.round(np.r_[np.arange(0., 1.0001, .1), np.arange(1.25, HORIZON + 1e-6, .25)], 3)
+MIN_BASE_R = float(CFG['min_base_radius_m'])   # 28/11 (W3 400009): the arm cannot reach closer than this to its own base (IK miss on every plan,
+#   the robot stood still at 0.11 m from the base for the rest of the episode); evade / base-side goals are kept outside it
+EVADE_RISE_Z = float(CFG['evade_rise_z_m'])   # 28/11 (W1 300820): an evade from below this TCP height rises first (the open fingers dragged a
+#   released can, top 0.693 m, when the evade went sideways at z 0.687); 0.76 = can top + 6.7 cm
+REFLEX = float(CFG['reflex_m'])                 # QD-DL-79
+SF = {k: (bool(v) if k == 'enabled' else float(v)) for k, v in CFG['safety_filter'].items()}   # ADR-DL-03
+APPROACH_LIMIT = bool(CFG['approach_limit'])      # ADR-DL-02, off (29/11)
+APPROACH_FLOOR = float(CFG['approach_floor_m'])   # ADR-DL-02: the robot must be able to stop this far from the arm
+MAX_DELAY_TICKS = int(np.ceil(max(DELAYS) / DT))        # 28/11 (W3 400005): a delay is at most max(delays_s) long; chosen for longer it never starts
 STEP_K = np.minimum(np.round(CHECK_T / .1).astype(int), 10)       # forecast index used at each check time
 
 
@@ -108,6 +122,14 @@ def capsule_from_geom(m, d, g):
     a, b, r = _local_capsule(m, g)
     R = d.geom_xmat[g].reshape(3, 3)
     return d.geom_xpos[g] + R @ a, d.geom_xpos[g] + R @ b, r
+
+
+class HumanHold:
+    """The person's capsules as OBSERVED now (t = 0), held still over every check time (same arrays as HumanOccupancy)."""
+
+    def __init__(self, occ):
+        n = len(occ.A)
+        self.A = np.repeat(occ.A[:1], n, 0); self.B = np.repeat(occ.B[:1], n, 0); self.r = occ.r; self.forecast = False
 
 
 class HumanOccupancy:
@@ -213,6 +235,9 @@ class PredictiveAvoider:
         self.stop_goal = None         # fixed natural stopping point while waiting
         self.last_label = None
         self.safe_choice = None       # (name, goal) of the keep-safe option in use (58/QĐ-DL hysteresis)
+        self.reflex_on = False        # QD-DL-79 reflex active (event once per episode of it)
+        self.sf_on, self.sf_ticks = False, 0   # ADR-DL-03 safety filter active now / ticks it changed a command
+        self.delay_run = 0            # consecutive ticks the chosen plan was an operation with delay > 0
 
     # ------------------------------------------------------------ robot sweep
     def robot_capsules(self, xyz, seed):
@@ -295,7 +320,7 @@ class PredictiveAvoider:
                 A = np.vstack([A, [h[0] for h in held]]); B = np.vstack([B, [h[1] for h in held]]); r = np.r_[r, [h[2] for h in held]]
             dist = seg_dist(A[:, None], B[:, None], occ.A[i][None], occ.B[i][None]) - r[:, None] - occ.r[None]
             best = min(best, float(dist.min()))
-            if best < CLEAR - .05 and not full:  # clearly unsafe: no need to look further
+            if best < clear_floor() - .05 and not full:  # clearly unsafe: no need to look further
                 break
         return best
 
@@ -305,7 +330,11 @@ class PredictiveAvoider:
         p = self.ep.tcp(); g = np.asarray(goal, float); mid = (p + g) / 2
         up = np.r_[mid[:2], min(max(p[2], g[2]) + UP, MAX_Z)]
         v = np.asarray(BASE_XY) - mid[:2]; v /= max(float(np.linalg.norm(v)), 1e-9)
-        back = np.r_[mid[:2] + v * BACK, max(p[2], g[2])]
+        bxy = mid[:2] + v * BACK
+        rb = float(np.linalg.norm(bxy - np.asarray(BASE_XY)))
+        if rb < MIN_BASE_R:
+            bxy = np.asarray(BASE_XY) + (bxy - np.asarray(BASE_XY)) / max(rb, 1e-9) * MIN_BASE_R
+        back = np.r_[bxy, max(p[2], g[2])]
         return {'direct': [], 'up': [up], 'back': [back]}
 
     def first_goal(self, op, same):
@@ -350,10 +379,21 @@ class PredictiveAvoider:
         # observed hand covers while the robot reacts and stops, S_h = v_h (T_r + T_s), on top of the clearance;
         # same in both modes (observed hand speed only)
         t_stop = float(np.linalg.norm(self.ep.controller.follower.velocity)) / WORK_ACCEL
-        clear = CLEAR + float(self.ep.hand_speed) * (SSM_REACTION + t_stop)
+        # QD-DL-78 shared rule S = floor + v_h (T_r + T_s): here the plans put the robot at FUTURE points in any
+        # direction from the hand, so v_h is the full observed speed (worst-case direction, ISO/TS 15066:2016 5.5.4);
+        # FOLLOW holds at the current pose use the approach component (forecast_planner.approach_speed).
+        # 28/11 paired W1 x 4: approach component here -> 2/4 fail (misplaced, time_limit); full speed -> 4/4.
+        v_r = float(np.linalg.norm(self.ep.controller.follower.velocity))
+        # ISO/TS 15066:2016 5.5.4 protective separation S_p = (v_h + v_r) T_r + v_h T_s + v_r^2 / (2 a) + C: the robot's own reaction travel and
+        # stopping distance were missing (W1 300821: robot and hand closing at ~0.6 m/s met at 15 mm penetration, 28/11)
+        clear = clear_floor() + float(self.ep.hand_speed) * (SSM_REACTION + t_stop) + v_r * SSM_REACTION + v_r ** 2 / (2 * WORK_ACCEL)
         best, keep = None, None
         for plan in self.candidates(ops, safe_pose):
             pts, dur = self.timeline(plan)
+            if plan.kind == 'op' and plan.delay > 0 and self.delay_run >= MAX_DELAY_TICKS:
+                continue          # rule 9: a 'start later' plan chosen for longer than the longest delay is not starting (delay-0 candidates
+                                  # are IK misses at this speed, W3 400005): drop delayed plans until a delay-0 one (slower speed, raised /
+                                  # base-side path) or wait / evade has been chosen
             need = clear + (RESUME if (self.waiting and plan.kind == 'op' and plan.delay == 0.) else 0.)
             if plan.kind == 'wait':
                 need = clear + (RESUME if (self.current is not None and self.current.kind == 'retreat') else 0.)
@@ -387,19 +427,36 @@ class PredictiveAvoider:
         k = np.unravel_index(np.argmin(np.linalg.norm(near - p, axis=-1)), u.shape)
         a = p[:2] - near[k][:2]; a /= max(float(np.linalg.norm(a)), 1e-9)
         z_up = min(p[2] + UP, MAX_Z)
+        def out(xy):                                  # keep a goal outside the arm's minimum radius around its base
+            d = np.asarray(xy, float) - np.asarray(BASE_XY); r = float(np.linalg.norm(d))
+            return xy if r >= MIN_BASE_R else np.asarray(BASE_XY) + (d / max(r, 1e-9) if r > 1e-9 else -v) * MIN_BASE_R
         goals = {'safe_pose': np.asarray(safe_pose, float), 'up': np.r_[p[:2], z_up],
-                 'back': np.r_[p[:2] + v * BACK, p[2]], 'back_up': np.r_[p[:2] + v * BACK, z_up],
-                 'away': np.r_[p[:2] + a * BACK, p[2]], 'away_up': np.r_[p[:2] + a * BACK, z_up]}
+                 'back': np.r_[out(p[:2] + v * BACK), p[2]], 'back_up': np.r_[out(p[:2] + v * BACK), z_up],
+                 'away': np.r_[out(p[:2] + a * BACK), p[2]], 'away_up': np.r_[out(p[:2] + a * BACK), z_up]}
         prev = self.safe_choice
         if prev is not None and prev[0] != 'stop':
             goals['kept'] = prev[1]                                             # the escape point already chosen
+        # 28/11 (W1 300820): the forecast can miss (the hand arrived from the side the 'away' option fled to; 15 mm penetration), so every
+        # option is also judged against the OBSERVED pose held still over the horizon; the worse of the two counts. Direction 'away0' =
+        # away from the nearest point of the person as observed now (t = 0), 'away' = from the nearest predicted point.
+        hold = HumanHold(occ)
+        u0 = np.clip(np.sum((p - occ.A[0]) * (occ.B[0] - occ.A[0]), -1) / np.maximum(np.sum((occ.B[0] - occ.A[0]) ** 2, -1), 1e-12), 0., 1.)
+        near0 = occ.A[0] + (occ.B[0] - occ.A[0]) * u0[..., None]
+        a0 = p[:2] - near0[int(np.argmin(np.linalg.norm(near0 - p, axis=-1)))][:2]; a0 /= max(float(np.linalg.norm(a0)), 1e-9)
+        goals['away0'] = np.r_[out(p[:2] + a0 * BACK), p[2]]; goals['away0_up'] = np.r_[out(p[:2] + a0 * BACK), z_up]
+        # low with an EMPTY gripper (just released an object: the open fingers stand around it): rise first, then evade. With an object held
+        # the object moves with the fingers and a straight-up leg only delays the escape (W1 300823 tick 310-315: 20 mm hand contact while rising)
+        rise = [np.r_[p[:2], EVADE_RISE_Z]] if (p[2] < EVADE_RISE_Z - .01 and self.ep.attached_name() is None) else []
+        def judged(plan):
+            pts, _ = self.timeline(plan)
+            return min(self.clearance(pts, occ, RETREAT_FROM, full=True), self.clearance(pts, hold, RETREAT_FROM, full=True))
         opts = []
-        plan = Plan('stop'); pts, _ = self.timeline(plan); plan.clearance = self.clearance(pts, occ, RETREAT_FROM, full=True)
+        plan = Plan('stop'); plan.clearance = judged(plan)
         opts.append(('stop', plan))
         for name, g in goals.items():
-            plan = Plan('evade', Op(f'evade_{name}', [{'kind': 'move', 'xyz': g, 'phase': 'avoid_evade'}]), path=name)
-            pts, _ = self.timeline(plan)
-            plan.clearance = self.clearance(pts, occ, RETREAT_FROM, full=True)
+            plan = Plan('evade', Op(f'evade_{name}', [{'kind': 'move', 'xyz': g, 'phase': 'avoid_evade'}]), path=name,
+                        via=[] if np.linalg.norm(np.asarray(g, float)[:2] - p[:2]) < .02 else list(rise))
+            plan.clearance = judged(plan)
             opts.append((name, plan))
         best = max(opts, key=lambda o: o[1].clearance)
         if prev is not None:
@@ -423,6 +480,7 @@ class PredictiveAvoider:
             if not ops:
                 break
             plan, occ = self.decide(ops, expert.safe_pose())
+            self.delay_run = self.delay_run + 1 if (plan.kind == 'op' and plan.delay > 0) else 0
             cur_key = None if self.current is None or self.current.op is None else self.current.op.key
             label = plan.label(cur_key) if plan.kind == 'op' else {'wait': 'hold'}.get(plan.kind, plan.kind)
             self.decisions[label] = self.decisions.get(label, 0) + 1
@@ -452,13 +510,126 @@ class PredictiveAvoider:
                 self.waiting = True; self.stop_goal = None
                 self.current = Plan(plan.kind, plan.op, path=plan.path)
                 g = plan.op.steps[0]['xyz']
-                yield ep.command_to(g, 'avoid_' + plan.kind, self.grip())
+                if plan.via:                                # rise first (low TCP): straight up, then to the evade point
+                    g = plan.via[0]
+                g = self.reflex(g)
+                yield self.cmd(g, 'avoid_' + plan.kind, self.grip())
             else:                                           # wait (safe where it is) or stop (nothing is safe)
                 self.waiting = True
                 if self.current is not None and self.current.kind != 'op':
                     self.current = None
                 yield self.smooth_stop('avoid_wait' if plan.kind == 'wait' else 'avoid_stop')
         self.claim = None
+
+    def barrier(self, v_des):
+        """ADR-DL-03 (29/11) safety filter on the robot's Cartesian velocity (control barrier function / safe set algorithm:
+        Liu and Tomizuka 2014 'Control in a safe set: addressing safety in human-robot interactions'; Ferraguti et al. 2019
+        'Safety barrier functions and multi-camera tracking for human-robot shared environment'; ISO/TS 15066 SSM).
+        h = d - d_min over the whole robot (links + held object) vs the whole person arm (upper arm, forearm, hand);
+        constraint n . v_r >= max_j(v_j . n) - alpha h, n = unit arm -> robot, v_j = observed velocity of the person's
+        shoulders / elbows / wrists. Minimal change: project v_des onto the half-space. Returns (v, active)."""
+        ep = self.ep
+        d, pair = ep.validator.robot_near_human(max_dist=SF['range_m'], include_held=True)
+        n = ep.validator.away
+        if pair is None or n is None:
+            return v_des, False
+        vh = 0.
+        if len(ep.history) >= 2:
+            vj = (np.asarray(ep.history[-1], float) - np.asarray(ep.history[-2], float)) / DT
+            vh = max(0., float(np.max(vj.reshape(-1, 3) @ n)))          # fastest approach of any arm joint
+        # the robot needs vh^2 / 2a to reach the arm's approach speed (accel-limited follower, controller.work_accel):
+        # that distance is added to the boundary (SSM stopping-distance term, ISO/TS 15066 5.5.4)
+        bound = vh - SF['alpha_s'] * (d - SF['d_min_m'] - vh ** 2 / (2. * WORK_ACCEL))
+        if float(v_des @ n) >= bound:
+            return v_des, False
+        v = v_des + (bound - float(v_des @ n)) * n
+        vmax = SF['v_max_m_s']
+        if np.linalg.norm(v) > vmax:                                     # keep the escape component, drop the rest first
+            vn = min(bound, vmax) * n; vt = v - float(v @ n) * n
+            room = max(vmax ** 2 - float(vn @ vn), 0.) ** .5
+            v = vn + (vt / max(np.linalg.norm(vt), 1e-9)) * min(np.linalg.norm(vt), room)
+        return v, True
+
+    def filtered(self, g, phase, grip, scale=1.):
+        """Nominal command towards g, through the safety filter when it is on (SF['enabled'])."""
+        ep = self.ep
+        if not SF['enabled']:
+            return None
+        p = ep.tcp(); e = np.asarray(g, float) - p; dist = float(np.linalg.norm(e))
+        sp = work_speed(phase) * float(scale)
+        v_des = np.zeros(3) if dist < 1e-6 else e / dist * min(sp, dist / DT)
+        v, active = self.barrier(v_des)
+        if not active:
+            return None
+        if not self.sf_on:
+            ep.event('safety_filter', phase=phase); self.sf_on = True
+        self.sf_ticks += 1
+        sv = float(np.linalg.norm(v))
+        goal = p + v * SF['lookahead_s'] if sv > 1e-6 else p
+        # 27/QĐ-KT #19 (12/12): the filtered goal stays outside the arm's minimum radius around its base, as the evade goals and the
+        # reflex goal already do (MIN_BASE_R, W3 400009). W3 300876: the filter pushed the TCP from 0.215 to 0.128 m off the base
+        # (t 3.25-3.75 s); inside that radius the IK missed every plan and the expert stood still with the item until the time limit.
+        dxy = goal[:2] - np.asarray(BASE_XY); r = float(np.linalg.norm(dxy))
+        if r < MIN_BASE_R and r < float(np.linalg.norm(p[:2] - np.asarray(BASE_XY))) + 1e-9:
+            goal = np.array(goal, float); goal[:2] = np.asarray(BASE_XY) + dxy / max(r, 1e-9) * MIN_BASE_R
+        return ep.command_to(goal, phase, grip, scale=max(sv, 1e-3) / max(work_speed(phase), 1e-6))
+
+    def safe_hold(self, grip, phase):
+        """Hold in place (gripper steps), unless the filter must move the robot away from an approaching arm."""
+        c = self.filtered(self.ep.tcp(), phase, grip)
+        if c is None:
+            self.sf_on = False
+            return self.ep.hold(grip)
+        return c
+
+    def cmd(self, g, phase, grip, scale=1.):
+        c = self.filtered(g, phase, grip, scale)
+        if c is not None:
+            return c
+        self.sf_on = False
+        """ADR-DL-02 (29/11): every W robot command, speed-limited only while it heads towards the person: the robot can
+        always stop before the observed arm, v <= sqrt(2 a (d - approach_floor_m)) (ISO/TS 15066:2016 5.5.4 speed and
+        separation monitoring, robot part; Marvel and Norcross 2017). Moving away is never slowed (the evade stays fast).
+        Trial 2 (29/11, trial2_1129): ~half of the W contacts were the robot closing 4-9 cm on the arm in 0.3 s."""
+        ep = self.ep
+        d, pair = ep.validator.robot_near_human(max_dist=.40)
+        a = ep.validator.away
+        if APPROACH_LIMIT and pair is not None and a is not None and float((np.asarray(g, float) - ep.tcp()) @ a) < 0.:
+            v_lim = float(np.sqrt(2. * WORK_ACCEL * max(d - APPROACH_FLOOR, 0.)))
+            scale = min(float(scale), v_lim / max(work_speed(phase), 1e-6))
+        return ep.command_to(g, phase, grip, scale=scale)
+
+    def reflex(self, g):
+        """QD-DL-79: within reflex_m of the OBSERVED arm, an evade / retreat goal that heads towards the arm is replaced by a point
+        back_m straight away from it (horizontal part of validator.away, never lower, outside the base radius). The first
+        retreat_judged_from_s of an evade is not judged, so a goal could start towards the hand (W1 400001: 5 cm -> contact)."""
+        ep = self.ep
+        d, pair = ep.validator.robot_near_human(max_dist=REFLEX + .05)
+        a = ep.validator.away
+        p = ep.tcp()
+        if pair is None or a is None or d >= REFLEX or float((np.asarray(g, float) - p) @ a) >= 0.:
+            self.reflex_on = False
+            return g
+        h = np.r_[a[:2], 0.]; n = float(np.linalg.norm(h))
+        h = h / n if n > 1e-9 else np.r_[0., 0., 1.]
+        q = p + h * BACK
+        dxy = q[:2] - np.asarray(BASE_XY); r = float(np.linalg.norm(dxy))
+        if r < MIN_BASE_R:
+            q[:2] = np.asarray(BASE_XY) + dxy / max(r, 1e-9) * MIN_BASE_R
+        q[2] = min(max(p[2], q[2]) + max(0., float(a[2])) * BACK, MAX_Z)
+        if self.reflex_on is False:
+            ep.event('avoid_reflex', distance_m=round(d, 4))
+        self.reflex_on = True
+        return q
+
+    def go_home(self, home, tol=.004):
+        """ADR-DL-03: the final move home through the same filter (it used ep.goto: no avoidance, W3 'home' contacts)."""
+        ep = self.ep
+        for _ in range(int(20 / DT)):
+            if ep.reached(home, tol):
+                ep.controller.follower.velocity *= 0.
+                return
+            yield self.cmd(home, 'home', self.grip())
 
     def grip(self):
         return self.ep.grip_closed if self.ep.attached_name() is not None else self.ep.grip_open
@@ -471,7 +642,7 @@ class PredictiveAvoider:
             sp = float(np.linalg.norm(v))
             base = ep.controller.setpoint if ep.controller.setpoint is not None else ep.tcp()
             self.stop_goal = base + v * sp / (2 * WORK_ACCEL)
-        return ep.command_to(self.stop_goal, phase, self.grip())
+        return self.cmd(self.stop_goal, phase, self.grip())
 
     def execute(self, plan):
         """One tick of the chosen plan (via points first), or a whole atomic gripper step."""
@@ -481,7 +652,7 @@ class PredictiveAvoider:
             if ep.reached(g, .015):
                 plan.via.pop(0)
             else:
-                yield ep.command_to(g, 'via', self.grip(), scale=plan.scale)
+                yield self.cmd(g, 'via', self.grip(), scale=plan.scale)
                 return
         steps = plan.op.steps
         if self.step >= len(steps):
@@ -497,14 +668,20 @@ class PredictiveAvoider:
                     return
                 yield from self.execute(plan)
                 return
-            yield ep.command_to(s['xyz'], s['phase'], s.get('grip', self.grip()), scale=plan.scale)
+            yield self.cmd(s['xyz'], s['phase'], s.get('grip', self.grip()), scale=plan.scale)
         elif s['kind'] == 'close':
             ok = yield from ep.close_on(s['obj'])
             self.step += 1
             if not ok:
                 ep.event('grasp_failed_op', op=plan.op.key); self.current = None
         elif s['kind'] == 'open':
-            yield from ep.open_gripper()
+            if SF['enabled']:                                # ADR-DL-03: the open step may back away from an arm coming in
+                ep.phase = 'open'
+                for _ in range(int(round(CFG['dwell_s']['open'] / DT))):
+                    yield self.safe_hold(GRIP_OPEN, 'open')
+                ep.robot_selection = None
+            else:
+                yield from ep.open_gripper()
             if s.get('event'):
                 ev = dict(s['event']); ep.event(ev.pop('name'), **ev)
             self.step += 1

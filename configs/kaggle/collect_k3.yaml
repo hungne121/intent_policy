@@ -1,0 +1,21 @@
+# 29/11/2026 (user: "ủa sao không thu trong kaggle"): hrc-ds-1.0 collection shards on a free Kaggle CPU kernel, in parallel
+# with the laptop (QD-DL-77 laptop collection). Same code, same tools/collect.py --gate path, same shard-list format as
+# workstation/rent/run_collect_ds10.sh. Read by tools/kaggle/pack_code.sh (collect_dataset / collect_kernel) and
+# tools/kaggle/collect_job.py (the run). No tokens: the job only reads the private code dataset and writes /kaggle/working.
+kaggle:
+  user: ddhung884
+  code_dataset: intent-policy-collect-code   # private dataset: code + ManiCast model/checkpoints + human-motion inputs
+  kernel: intent-hrc-collect-k3               # private script kernel
+  enable_gpu: true                          # CPU kernel (no weekly GPU quota); rendering through OSMesa
+env:
+  python: "3.12"
+  torch_backend: cpu
+  requirements: workstation/env/ur_bullet312.txt
+  lerobot: "lerobot @ git+https://github.com/huggingface/lerobot.git@64b23178d5348609c266250d3e1f511eba4c33ff"
+  mujoco: mujoco==3.3.7
+  torchcodec: torchcodec==0.11.1
+  mujoco_gl: egl
+run:
+  processes: 4                               # 4 CPUs, 31 GB RAM; one collect ~1.5-1.9 GB
+  shard_list: configs/kaggle/collect_k3_shards.txt
+  max_hours: 6.0                            # Kaggle session limit 12 h: stop starting new shards after this, then pack

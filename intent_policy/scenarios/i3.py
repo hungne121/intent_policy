@@ -11,7 +11,9 @@ import yaml
 from intent_policy.shared.events import detector
 from intent_policy.benchmark.grasp_sequence import sequence_reason
 from intent_policy.scenarios.layout import make
-from intent_policy.shared.sim_env import ROOT, DT, STATION, apply_station, smooth, smooth_motion_path, motion_deviation
+from intent_policy.shared import layout_variation as lv
+from intent_policy.scenarios.i2 import vary_within_reach
+from intent_policy.shared.sim_env import ROOT, DT, STATION, apply_station, shift_decor, smooth, smooth_motion_path, motion_deviation
 from intent_policy.sim.motion_bank_v2 import to_scene, palm_path, segment_ranges, clip_id
 
 TASK, MAX_TICKS = 'I3', 900
@@ -23,24 +25,67 @@ RECEIVE_TOL = PLATE_HALF - CAKE_R
 STAY_TOL, RETURN_TOL = .01, .02
 MIDPOINT = np.array([.28, -.10, .82])     # shared neutral point between the cake trays
 SWITCH_WITHDRAW_M = float(STATION['switch_withdraw_m'])
-BANK = ROOT / 'outputs/hymotion_v2_candidates/hymotion_out'
+BANK = ROOT / 'outputs/_inputs/hymotion_v2_candidates/hymotion_out'
+
+
+SRC_TRAY = {'L': np.array([.16, -.10]), 'R': np.array([.40, -.10])}     # cake trays (scenarios/layout.py I3)
+
+
+def layout(seed, scene, positions):
+    """Nominal I3 layout, or its 75/QĐ-DL variation v2 (TTr-DL-11): the four cakes with their two trays and the neutral
+    point between them shifted / turned / spaced and mirrored together about the person's midline; the receive tray moved
+    (shift + mirror). Cake names stay with their objects (the tray 'L' may end on the right). JSON-safe lists."""
+    lay = {'cakes': {k: list(positions[k][:2]) for k in CAKES}, 'src_tray': {k: v.tolist() for k, v in SRC_TRAY.items()},
+           'receive': PLATE_XY.tolist(), 'midpoint': MIDPOINT.tolist(), 'vspec': None}
+    if not lv.enabled():
+        return lay
+    vs = lv.spec(seed); mid = float(scene['human']['stand_xy'][0])
+    cluster = np.array([positions[k][:2] for k in CAKES] + [SRC_TRAY['L'], SRC_TRAY['R'], MIDPOINT[:2]])
+    pts, lam, veff = vary_within_reach(cluster, vs, mid, targets=[0, 1, 2, 3, 6], centre=cluster[:4].mean(0))     # cakes + neutral point
+    lay.update(cakes={k: pts[i].tolist() for i, k in enumerate(CAKES)},
+               src_tray={'L': pts[4].tolist(), 'R': pts[5].tolist()},
+               midpoint=[float(pts[6][0]), float(pts[6][1]), float(MIDPOINT[2])],
+               receive=lv.move_point(PLATE_XY, veff, mid).tolist(), vspec=vs, reach_scale=lam)
+    return lay
+
+
+def receive_xy(ep):
+    """This episode's receive-tray centre (layout of the scene), else the nominal PLATE_XY."""
+    return np.asarray((getattr(ep, 'layout', None) or {}).get('receive', PLATE_XY), float)
+
+
+def midpoint(ep):
+    """This episode's shared neutral point between the cake trays, else the nominal MIDPOINT."""
+    return np.asarray((getattr(ep, 'layout', None) or {}).get('midpoint', MIDPOINT), float)
 
 
 def build(seed, variant='nominal'):
     rng = np.random.default_rng(seed)
     scene, positions, xml = make(TASK)
+    lay = layout(seed, scene, positions)
+    scene['layout'] = lay           # every Episode reads it from the scene (75/QĐ-DL)
+    vs = lay['vspec']
     scene['gripper_force_limit_n'] = FORCE_LIMIT_N
     scene['human']['stand_xy'][0] += float(rng.uniform(-.02, .02))
     jitter = {k: rng.uniform(-.008, .008, 2) for k in positions}
+    if vs:                          # move the decor and the objects onto the varied layout (xml / positions: nominal when off)
+        for n in 'LR':
+            xml = shift_decor(xml, 'source' + n, dx=lay['src_tray'][n][0] - SRC_TRAY[n][0], dy=lay['src_tray'][n][1] - SRC_TRAY[n][1])
+        xml = shift_decor(xml, 'receive', dx=lay['receive'][0] - PLATE_XY[0], dy=lay['receive'][1] - PLATE_XY[1])
+        positions = {k: (lay['cakes'][k][0], lay['cakes'][k][1], v[2]) if k in lay['cakes'] else v for k, v in positions.items()}
+        scene['human']['stand_xy'][0] += vs['stand'][0]
     positions = {k: (v[0] + float(jitter[k][0]), v[1] + float(jitter[k][1]), v[2]) for k, v in positions.items()}
     root = ET.fromstring(xml)
     for actuator in root.find('actuator'):
         if actuator.get('name') == 'gripper': actuator.set('forcerange', f'-{FORCE_LIMIT_N:g} {FORCE_LIMIT_N:g}')
-    xml = apply_station(scene, ET.tostring(root, encoding='unicode'), stand_xy=[scene['human']['stand_xy'][0], -.54])
+    xml = apply_station(scene, ET.tostring(root, encoding='unicode'),
+                        stand_xy=[scene['human']['stand_xy'][0], -.54 + (vs['stand'][1] if vs else 0.)])
     a = str(rng.choice(CAKES))
     b = str(rng.choice([c for c in CAKES if c != a])) if variant != 'nominal' else None
     onset = .25 + float(rng.uniform(0., .4))
-    return scene, positions, xml, {'variant': variant, 'A': a, 'B': b, 'onset_s': onset}
+    if vs:                                          # 75/QĐ-DL: >= 2 s rest, then varied (one draw for every task)
+        onset = vs['start_rest_s']
+    return scene, positions, xml, {'variant': variant, 'A': a, 'B': b, 'onset_s': onset, 'layout': lay}
 
 
 def _clip_commands(ep, info):
@@ -62,6 +107,9 @@ def _clip_commands(ep, info):
     A = ep.initial[info['A']]; B = ep.initial[info['B']] if info['B'] else A
     arm_a = np.array([A[0], A[1] - .27, .84]); arm_b = np.array([B[0], B[1] - .27, .84])
     cmds, holds = [], {}
+    # variation v2: a withdrawing hand stops pointing at once (the index swings past the next cake within 0.1 s: seed 400002
+    # tick 116-121, ray 2 cm from Ry while A = Rx, 5 stable frames confirm Ry and the robot re-targets). Off: collected behaviour.
+    stop_pt = .95 if (info.get('layout') or {}).get('vspec') else .001
 
     def still(palm, dur):
         for _ in range(int(round(dur / DT))): cmds.append((palm.copy(), None, 0.))
@@ -73,7 +121,7 @@ def _clip_commands(ep, info):
             palm = p0 + (p1 - p0) * u + np.array([0., 0., arc * np.sin(np.pi * i / k)])
             if dev is not None: palm = palm + motion_deviation(dev, u)
             st = s0 + (s1 - s0) * u
-            cmds.append((palm, point if st > .001 else None, st))
+            cmds.append((palm, point if st > (stop_pt if s1 < s0 else .001) else None, st))
     still(home, info['onset_s'])
     n = int(round(2.10 / DT))
     for i in range(1, n + 1):                       # reach A via the clear point, HY-Motion shape
@@ -104,6 +152,9 @@ def human(ep, info):
     cmds, holds = _clip_commands(ep, info)
     clock, started, released, hold_start = 0, False, set(), {}
     det = detector(ep)
+    # 23/QĐ-KT: the person's change of mind is a disruption (events.py DSR); emitted when it leaves target A for B
+    a_clock = min(holds) if holds else None
+    switched = info.get('variant', 'nominal') == 'nominal'
     tick = 0
     while True:
         # the person starts once the robot stands at the neutral point (observable)
@@ -119,6 +170,9 @@ def human(ep, info):
                     released.add(clock); ep.event('human_withdraw_after_robot_toward_' + tgt, timed_out=tick - t0 > 160)
                     ep.event('human_cue', cue='robot_heads_to_cake', cake=tgt, timed_out=tick - t0 > 160)
             if tgt is None or clock in released:
+                if not switched and a_clock is not None and clock == a_clock:
+                    switched = True
+                    ep.event('human_intention_change', cake_from=info['A'], cake_to=info['B'], robot_holds=ep.attached_name())
                 clock += 1
         palm, point, strength = cmds[min(clock, len(cmds) - 1)]
         phase = 'done' if clock >= len(cmds) - 1 else ('idle' if not started else 'gesture')
@@ -136,11 +190,16 @@ def check(ep, info, retry_ok=None):
     unmoved, and the grasp sequence matching the variant."""
     a, b = info['A'], info['B']; target = b or a
     reasons = []
-    dxy = np.abs(ep.pos(target)[:2] - PLATE_XY)
+    dxy = np.abs(ep.pos(target)[:2] - receive_xy(ep))
     if not (np.all(dxy < RECEIVE_TOL) and .63 < ep.pos(target)[2] < .66):
         reasons.append(f'{target} not in receive tray')
+    rest = getattr(ep, 'n7_rest', {})                  # KT-27 #3: an N7-displaced cake is judged at its new rest place
     for k in CAKES:
-        if k != target and np.linalg.norm(ep.pos(k)[:2] - ep.initial[k][:2]) > STAY_TOL:
+        # KT-27 #9: in switch_after_commit the robot had grasped A and must put it back: RETURN_TOL (2 cm, defined here for
+        # that purpose but never used) instead of the 1 cm 'untouched' tolerance; the untouched cakes keep STAY_TOL
+        tol = RETURN_TOL if (info['variant'] == 'switch_after_commit' and k == a) else STAY_TOL
+        ref = np.asarray(rest.get(k, ep.initial[k]), float)
+        if k != target and np.linalg.norm(ep.pos(k)[:2] - ref[:2]) > tol:
             reasons.append(f'{k} moved')
     grasps = [e['object'] for e in ep.events if e['event'] == 'robot_grasp']
     if retry_ok is None:                       # 31/QĐ-HL: configs/hrc/evaluator.yaml (default false = old evaluator)

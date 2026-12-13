@@ -8,7 +8,9 @@ import numpy as np
 
 from intent_policy.shared.events import detector
 from intent_policy.scenarios.layout import make
-from intent_policy.shared.sim_env import DT, smooth, apply_station, connected_human
+from intent_policy.shared.sim_env import DT, smooth, apply_station, connected_human, STATION
+from intent_policy.shared.episode import hold
+from intent_policy.shared import layout_variation as lv
 
 TASK, MAX_TICKS = 'C1', 1600
 REACH_ARC_M = .10              # 66/QĐ-DL: reach arc height over the straight path (was .04)
@@ -16,36 +18,85 @@ CLOTH_GRIP_DY_M = -.03         # 66/QĐ-DL: grip 3 cm towards the person from th
 TRAY_X = {'L': .12, 'R': .48}
 CRUISE_Z = .78            # 16/11: 0.84 put the UR3e at full elbow extension (docs/reports/C1_GIAT_NGUYEN_NHAN_2026-11-16.md)
 NEUTRAL = np.array([.30, -.10, CRUISE_Z])
+TRAY_Y, CLOTH_Y, HELD_Y = -.10, -.29, -.27    # tray / cup row, folded cloths in front, cloth held while the cup is lifted
+
+
+def layout(seed, scene):
+    """Nominal C1 layout, or its 75/QĐ-DL variation v2 (TTr-DL-11): the two trays (cup on each) with their cloths
+    shifted / turned / spaced and mirrored together about the person's midline (mirror: the 'L' tray and cloth stand on
+    the right, names and success checks follow the objects); the person's spot moved. Robot reach: the trays sit at
+    the UR3e's horizontal reach (base (0.30, 0.33), nominal 0.466 m, station robot_reach_m 0.47; cruise height note
+    above), so a tray (and its cloth) that would end farther from the base is pulled back along the base ray to the
+    nominal distance; likewise no tray farther to the person's side than nominal (0.20 m, the far-tray cloth grip is reach /
+    lean limited, 68/QĐ-DL B.1). Mirror axis: x = 0.30 (see below). NEUTRAL (the robot's own waiting point, read by events.c1_robot_at_neutral) stays fixed."""
+    lay = {'trays': {s: [x, TRAY_Y] for s, x in TRAY_X.items()}, 'cloths': {s: [x, CLOTH_Y] for s, x in TRAY_X.items()},
+           'held_y': HELD_Y, 'vspec': None}
+    if not lv.enabled():
+        return lay
+    # mirror about the tray pair's own axis x = 0.30 (= robot base x): the trays sit at both agents' reach limit, and a
+    # mirror about the person's x (0.28) would put one tray 4 cm farther out (static check 28/11: x 0.08)
+    vs = lv.spec(seed); mid = float(np.mean(list(TRAY_X.values())))
+    names = list(TRAY_X)
+    pts = lv.vary(np.array([lay['trays'][s] for s in names] + [lay['cloths'][s] for s in names]), vs, mid)
+    base = np.asarray(STATION['robot_base_xy'], float)
+    r_max = max(float(np.linalg.norm(np.array([x, TRAY_Y]) - base)) for x in TRAY_X.values())
+    stand_x = scene['human']['stand_xy'][0] + vs['stand'][0]
+    lat_max = max(abs(x - scene['human']['stand_xy'][0]) for x in TRAY_X.values())     # 0.20 m: the far-tray cloth grip
+    for k, s in enumerate(names):
+        t, c = pts[k], pts[k + len(names)]
+        dx = float(np.clip(t[0] - stand_x, -lat_max, lat_max)) - (t[0] - stand_x)
+        t, c = t + [dx, 0.], c + [dx, 0.]     # the person's reach: no tray farther to the side than nominal
+        d = float(np.linalg.norm(t - base))
+        if d > r_max:                         # keep the cup within the nominal reach; its cloth moves with it
+            t_new = base + (t - base) * r_max / d; c = c + (t_new - t); t = t_new
+        lay['trays'][s], lay['cloths'][s] = t.tolist(), c.tolist()
+    lay['held_y'] = HELD_Y + float(np.mean([lay['trays'][s][1] for s in names]) - TRAY_Y)
+    lay['vspec'] = vs
+    scene['human']['stand_xy'] = [scene['human']['stand_xy'][0] + vs['stand'][0], scene['human']['stand_xy'][1] + vs['stand'][1]]
+    return lay
 
 
 def build(seed):
     scene, positions, xml = make(TASK)
     scene['human']['stand_xy'] = [.28, -.47]
-    scene['human']['max_lean_deg'] = 45.
+    lay = layout(seed, scene)
+    scene['layout'] = lay           # every Episode reads it from the scene (75/QĐ-DL)
+    if not scene['human'].get('natural_posture'):   # 74/QĐ-DL: no per-task human setting with the natural person
+        scene['human']['max_lean_deg'] = 45.
     root = ET.fromstring(xml)
-    for suffix, x in TRAY_X.items():
-        old_x = positions['cup' + suffix][0]
+    for suffix in TRAY_X:
+        (x, y), (cx, cy) = lay['trays'][suffix], lay['cloths'][suffix]
+        old_x, old_y = positions['cup' + suffix][:2]
         for geom in root.findall('./worldbody/geom'):
             if geom.get('name', '').startswith('decor_tray' + suffix + '_'):
                 gpos = np.fromstring(geom.get('pos'), sep=' '); gpos[0] += x - old_x
+                if lay['vspec'] is not None:
+                    gpos[1] += y - old_y
                 geom.set('pos', ' '.join(map(str, gpos)))
-        for name in ('cup' + suffix, 'cloth' + suffix):
-            xyz = positions[name]; positions[name] = (x, -.29 if name.startswith('cloth') else xyz[1], xyz[2])
+        xyz = positions['cup' + suffix]
+        positions['cup' + suffix] = (x, xyz[1] if lay['vspec'] is None else y, xyz[2])
+        xyz = positions['cloth' + suffix]; positions['cloth' + suffix] = (cx, cy, xyz[2])
     xml = connected_human(scene, ET.tostring(root, encoding='unicode'))
-    xml = apply_station(scene, xml, stand_xy=[.28, -.47], cam={'pos': [-1.45, .10, 1.65], 'target': [.30, -.30, .78], 'fovy': 65})
+    xml = apply_station(scene, xml, stand_xy=list(scene['human']['stand_xy']),
+                        cam={'pos': [-1.45, .10, 1.65], 'target': [.30, -.30, .78], 'fovy': 65})
     order = [str(o) for o in np.random.default_rng(seed).permutation(['L', 'R'])]
-    return scene, positions, xml, {'order': order}
+    return scene, positions, xml, {'order': order, 'layout': lay}
 
 
 def human(ep, info):
     det = detector(ep)
+    lay = info.get('layout') or {}
+    vs = lay.get('vspec'); placer = lv.Placer(vs) if vs else None
+    # 75/QĐ-DL: hold(until=...) = the former wait loops (same frames) + the v2 reaction delay / start rest when on
     for r, side in enumerate(info['order']):
         cup, cloth = 'cup' + side, 'cloth' + side
         target = ep.initial[cup]
         home = ep.human.hanging_palm(ep.human.active)
         ep.event('human_wait_neutral', round=r)
-        while not det.c1_robot_at_neutral():
-            yield {'palm': home, 'shape': 'grasp', 'shape_from': 'relaxed', 'progress': 0., 'phase': 'wait_neutral'}
+        if vs and vs['early']:              # 75/QĐ-DL: an early person does not wait for the robot (start rest kept)
+            yield from hold(home, DT, shape='grasp', shape_from='relaxed', progress=0., phase='wait_neutral')
+        else:
+            yield from hold(home, until=det.c1_robot_at_neutral, shape='grasp', shape_from='relaxed', progress=0., phase='wait_neutral')
         # commanded palm positions throughout, as in the reviewed version: the reach-limited real palm differs at
         # the far tray and must not enter the spread offset (16/11 port fix)
         start = home.copy()
@@ -72,13 +123,14 @@ def human(ep, info):
         # 68/QĐ-DL B.1: the far-tray grip is reach / lean limited (seed 300400: 13 cm off) -> wait for the hand
         yield from ep.settle_hand({'palm': grip, 'shape': 'grasp', 'shape_from': 'relaxed', 'progress': 1., 'phase': 'grasp_cloth'})
         ep.human_grasp(cloth)
-        held = np.array([target[0], -.27, .77]); n = int(round(.7 / DT))
+        held = np.array([target[0], lay.get('held_y', HELD_Y), .77]); n = int(round(.7 / DT))
         for i in range(1, n + 1):
             yield {'palm': grip + (held - grip) * smooth(i / n), 'shape': 'grasp', 'progress': 1., 'phase': 'lift_cloth'}
-        while not det.c1_cup_lifted_clear(cup):
-            yield {'palm': held, 'shape': 'grasp', 'progress': 1., 'phase': 'wait_cup_clear'}
+        yield from hold(held, until=lambda: det.c1_cup_lifted_clear(cup), shape='grasp', progress=1., phase='wait_cup_clear')
         hand_offset = ep.pos(cloth)[:2] - held[:2]
         spread = np.array([target[0] - hand_offset[0], target[1] - hand_offset[1], .680])
+        if placer is not None:            # 75/QĐ-DL: the person never lays the cloth exactly on the same spot
+            spread[:2] += placer.offset()[0]
         # 55/QĐ-DL: lay the cloth, do not throw it: lower it in front of the tray, glide it in just above the rim,
         # set it down, release, lift the hand, then withdraw
         # 66/QĐ-DL: glide 1 cm higher (was 2 cm above the set-down point): the wrist dipped 4.6 mm into the tray rim
@@ -102,8 +154,7 @@ def human(ep, info):
         n = int(round(1.0 / DT))
         for i in range(1, n + 1):
             yield {'palm': up + (home - up) * smooth(i / n), 'shape': 'relaxed', 'phase': 'withdraw'}
-        while not det.c1_cup_returned(cup, target):
-            yield {'palm': home, 'shape': 'relaxed', 'phase': 'wait_cup_return'}
+        yield from hold(home, until=lambda: det.c1_cup_returned(cup, target), shape='relaxed', phase='wait_cup_return')
     while True:
         yield {'palm': ep.human.hanging_palm(ep.human.active), 'shape': 'relaxed', 'phase': 'done'}
 

@@ -8,6 +8,7 @@ from intent_policy.shared.events import detector
 from intent_policy.scenarios.layout import make
 from intent_policy.shared.sim_env import apply_station, GRASP_DZ, STATION
 from intent_policy.shared.episode import hold, move, hy_motion, dirt_geoms, marks_left
+from intent_policy.shared import layout_variation as lv
 
 TASK, MAX_TICKS = 'C2', 1400
 HANDOVER = np.array([.28, -.14, STATION['task_tuning']['C2']['handover_z_m']])        # cloth centre where the human offers / receives it
@@ -30,13 +31,53 @@ DUST_PITCH = .012
 SHELF_FLOOR = .623
 SPOTS = {'cup': [(.13, -.11), (.18, -.12), (.22, -.11)], 'clock': [(.33, -.11), (.38, -.12), (.43, -.11)]}
 STANDBY = np.array([.28, .14, .80])            # 55/QĐ-DL: 8 cm further back, the held brush stayed in the person's reach path
+SHELF_XY = np.array([.28, -.0775])             # shelf centre (scenarios/layout.py C2 'shelf')
+PREP_Y = STATION['task_tuning']['C2']['prep_y_m']   # robot-side standoff y in front of the lifted object
 
+
+def layout(seed, scene, positions):
+    """Nominal C2 layout, or its 75/QĐ-DL variation v2 (TTr-DL-11): the shelf with the cup, the clock and their dust
+    grids shifted, spaced and mirrored together about the person's midline (mirror: the cup stands on the right, the
+    dust grids and every check follow the object names); the brush stand, the person's offer point (HANDOVER) and the
+    robot's standby moved with the same shift / mirror; the person's spot moved. Not turned (turn=False): the shelf is
+    an axis-aligned open box whose back wall sits 1.7 cm behind the cup-side dust (62/QĐ-DL) and the wipe sweeps along
+    the shelf; a turn of 8 deg moves the end spots 2 cm in y. The robot gives the brush back at the nominal HANDOVER
+    (its own choice; events.c2_brush_presented reads that constant)."""
+    lay = {'objects': {o: list(positions[o][:2]) for o in ('cup', 'clock')}, 'spots': {o: [list(s) for s in v] for o, v in SPOTS.items()},
+           'shelf': SHELF_XY.tolist(), 'rack': list(RACK_XY), 'handover': HANDOVER.tolist(), 'standby': STANDBY.tolist(),
+           'prep_y': PREP_Y, 'vspec': None}
+    if not lv.enabled():
+        return lay
+    vs = lv.for_task(lv.spec(seed), 'C2'); mid = float(scene['human']['stand_xy'][0])
+    names = [(o, None) for o in ('cup', 'clock')] + [(o, k) for o in SPOTS for k in range(len(SPOTS[o]))]
+    P = np.array([lay['objects'][o] if k is None else lay['spots'][o][k] for o, k in names])
+    Q = lv.vary(P, vs, mid, centre=SHELF_XY, turn=False)      # spacing about the shelf centre
+    for (o, k), q in zip(names, Q):
+        if k is None:
+            lay['objects'][o] = q.tolist()
+        else:
+            lay['spots'][o][k] = q.tolist()
+    for o in lay['spots']:                 # a mirrored row runs right to left: keep each row left to right, the wipe
+        lay['spots'][o].sort(key=lambda s: s[0])     # sweeps 1.5 cm past spots[0] (left) and spots[-1] (right)
+    shelf = lv.move_point(SHELF_XY, vs, mid)
+    lay.update(shelf=shelf.tolist(), rack=lv.move_point(np.array(RACK_XY), vs, mid).tolist(),
+               handover=np.r_[lv.move_point(HANDOVER[:2], vs, mid), HANDOVER[2]].tolist(),
+               standby=np.r_[lv.move_point(STANDBY[:2], vs, mid), STANDBY[2]].tolist(),
+               prep_y=PREP_Y + float(shelf[1] - SHELF_XY[1]), vspec=vs)
+    scene['human']['stand_xy'] = [scene['human']['stand_xy'][0] + vs['stand'][0], scene['human']['stand_xy'][1] + vs['stand'][1]]
+    return lay
 
 
 def build(seed):
     scene, positions, xml = make(TASK)
+    lay = layout(seed, scene, positions)
+    scene['layout'] = lay           # every Episode reads it from the scene (75/QĐ-DL)
     scene['objects']['cloth']['size'] = list(CLOTH_SIZE)
-    positions['cloth'] = (RACK_XY[0], RACK_XY[1], RACK_TOP + BRISTLE_HALF[2] + .002)
+    rack = lay['rack']
+    positions['cloth'] = (rack[0], rack[1], RACK_TOP + BRISTLE_HALF[2] + .002)
+    if lay['vspec'] is not None:
+        for o, xy in lay['objects'].items():
+            positions[o] = (xy[0], xy[1], positions[o][2])
     import xml.etree.ElementTree as ET
     root = ET.fromstring(xml)
     body = root.find("./worldbody/body[@name='cloth']")
@@ -48,12 +89,18 @@ def build(seed):
                   pos=f'0 {HANDLE_Y} 0', rgba='0.80 0.55 0.25 1', contype='1', conaffinity='1')
     half_h = (RACK_TOP - .62) / 2
     ET.SubElement(root.find('worldbody'), 'geom', name='decor_rack_0', type='box', size=f'.05 .05 {half_h:.3f}',
-                  pos=f'{RACK_XY[0]} {RACK_XY[1]} {.62 + half_h:.3f}', rgba='0.55 0.45 0.35 1', contype='1', conaffinity='1')
+                  pos=f'{rack[0]} {rack[1]} {.62 + half_h:.3f}', rgba='0.55 0.45 0.35 1', contype='1', conaffinity='1')
     world = root.find('worldbody')
+    if lay['vspec'] is not None:                # the shelf moves with its objects (shift / mirror; symmetric box)
+        d = np.asarray(lay['shelf']) - SHELF_XY
+        for geom in world.findall('geom'):
+            if geom.get('name', '').startswith('decor_shelf_'):
+                gpos = np.fromstring(geom.get('pos'), sep=' '); gpos[:2] += d
+                geom.set('pos', ' '.join(map(str, gpos)))
     for old in [e for e in world.findall('geom') if e.get('name', '').startswith('dirt_preview_')]:
         world.remove(old)                       # the gallery's 6 round marks -> dust grids
     i = 0
-    for spots in SPOTS.values():
+    for spots in lay['spots'].values():
         for (x, y) in spots:
             for a in range(4):
                 for b in range(4):
@@ -61,7 +108,7 @@ def build(seed):
                                   pos=f'{x + (a - 1.5) * DUST_PITCH:.4f} {y + (b - 1.5) * DUST_PITCH:.4f} {SHELF_FLOOR + .0002:.4f}',
                                   rgba='.45 .38 .30 1', contype='0', conaffinity='0'); i += 1
     order = [str(o) for o in np.random.default_rng(seed).permutation(['cup', 'clock'])]
-    return scene, positions, apply_station(scene, ET.tostring(root, encoding='unicode')), {'order': order}
+    return scene, positions, apply_station(scene, ET.tostring(root, encoding='unicode')), {'order': order, 'layout': lay}
 
 
 
@@ -82,6 +129,8 @@ def world_tick(ep):
 
 def human(ep, info):
     order = info['order']
+    lay = info.get('layout') or {}
+    vs = lay.get('vspec'); placer = lv.Placer(vs) if vs else None
     det = detector(ep)
     home = ep.human.hanging_palm(ep.human.active)
     # 16/11: shape the reaching paths with a HY-Motion clip (as I1 does) instead of pure straight moves
@@ -100,7 +149,9 @@ def human(ep, info):
     ep.human_grasp('cloth')
     raised = above + [0, 0, .04]
     yield from move(above, raised, .6, shape='grasp', phase='lift_cloth')
-    offer = HANDOVER - PALM_TO_CLOTH                  # handle towards the robot
+    offer = (np.asarray(lay['handover']) if vs else HANDOVER) - PALM_TO_CLOTH     # handle towards the robot
+    if placer is not None:            # 75/QĐ-DL: the person never offers it at exactly the same point
+        offer[:2] += placer.offset()[0]
     yield from move(raised, offer, 1.2, shape='grasp', phase='offer_cloth')
     yield from hold(offer, until=det.until('robot_holds_brush', det.c2_robot_holds_brush), shape='grasp', phase='wait_robot_grip')
     ep.human_release('cloth'); ep.event('handover_complete')

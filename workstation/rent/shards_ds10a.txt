@@ -1,0 +1,440 @@
+N5 I1 train 300000 spatial_fault
+N5 I2 train 300000 temporal_fault
+N5 I3 train 300000 direction_fault
+N5 C1 train 300000 spatial_fault
+N5 C2 train 300000 temporal_fault
+N5 C3 train 300000 direction_fault
+N5 C4 train 300000 spatial_fault
+N6 I3 train 300000
+N6 C4 train 300000
+N5 I1 train 300001 temporal_fault
+N5 I2 train 300001 direction_fault
+N5 I3 train 300001 spatial_fault
+N5 C1 train 300001 temporal_fault
+N5 C2 train 300001 direction_fault
+N5 C3 train 300001 spatial_fault
+N5 C4 train 300001 temporal_fault
+N6 I3 train 300001
+N6 C4 train 300001
+N5 I1 train 300002 direction_fault
+N5 I2 train 300002 spatial_fault
+N5 I3 train 300002 temporal_fault
+N5 C1 train 300002 direction_fault
+N5 C2 train 300002 spatial_fault
+N5 C3 train 300002 temporal_fault
+N5 C4 train 300002 direction_fault
+N6 I3 train 300002
+N6 C4 train 300002
+N5 I1 train 300003 spatial_fault
+N5 I2 train 300003 temporal_fault
+N5 I3 train 300003 direction_fault
+N5 C1 train 300003 spatial_fault
+N5 C2 train 300003 temporal_fault
+N5 C3 train 300003 direction_fault
+N5 C4 train 300003 spatial_fault
+N6 I3 train 300003
+N6 C4 train 300003
+N5 I1 train 300004 temporal_fault
+N5 I2 train 300004 direction_fault
+N5 I3 train 300004 spatial_fault
+N5 C1 train 300004 temporal_fault
+N5 C2 train 300004 direction_fault
+N5 C3 train 300004 spatial_fault
+N5 C4 train 300004 temporal_fault
+N6 I3 train 300004
+N6 C4 train 300004
+N5 I1 train 300005 direction_fault
+N5 I2 train 300005 spatial_fault
+N5 I3 train 300005 temporal_fault
+N5 C1 train 300005 direction_fault
+N5 C2 train 300005 spatial_fault
+N5 C3 train 300005 temporal_fault
+N5 C4 train 300005 direction_fault
+N6 I3 train 300005
+N6 C4 train 300005
+N5 I1 train 300006 spatial_fault
+N5 I2 train 300006 temporal_fault
+N5 I3 train 300006 direction_fault
+N5 C1 train 300006 spatial_fault
+N5 C2 train 300006 temporal_fault
+N5 C3 train 300006 direction_fault
+N5 C4 train 300006 spatial_fault
+N6 I3 train 300006
+N6 C4 train 300006
+N5 I1 train 300007 temporal_fault
+N5 I2 train 300007 direction_fault
+N5 I3 train 300007 spatial_fault
+N5 C1 train 300007 temporal_fault
+N5 C2 train 300007 direction_fault
+N5 C3 train 300007 spatial_fault
+N5 C4 train 300007 temporal_fault
+N6 I3 train 300007
+N6 C4 train 300007
+N5 I1 train 300008 direction_fault
+N5 I2 train 300008 spatial_fault
+N5 I3 train 300008 temporal_fault
+N5 C1 train 300008 direction_fault
+N5 C2 train 300008 spatial_fault
+N5 C3 train 300008 temporal_fault
+N5 C4 train 300008 direction_fault
+N6 I3 train 300008
+N6 C4 train 300008
+N5 I1 train 300009 spatial_fault
+N5 I2 train 300009 temporal_fault
+N5 I3 train 300009 direction_fault
+N5 C1 train 300009 spatial_fault
+N5 C2 train 300009 temporal_fault
+N5 C3 train 300009 direction_fault
+N5 C4 train 300009 spatial_fault
+N6 I3 train 300009
+N6 C4 train 300009
+N5 I1 train 300010 temporal_fault
+N5 I2 train 300010 direction_fault
+N5 I3 train 300010 spatial_fault
+N5 C1 train 300010 temporal_fault
+N5 C2 train 300010 direction_fault
+N5 C3 train 300010 spatial_fault
+N5 C4 train 300010 temporal_fault
+N6 I3 train 300010
+N6 C4 train 300010
+N5 I1 train 300011 direction_fault
+N5 I2 train 300011 spatial_fault
+N5 I3 train 300011 temporal_fault
+N5 C1 train 300011 direction_fault
+N5 C2 train 300011 spatial_fault
+N5 C3 train 300011 temporal_fault
+N5 C4 train 300011 direction_fault
+N6 I3 train 300011
+N6 C4 train 300011
+N5 I1 train 300012 spatial_fault
+N5 I2 train 300012 temporal_fault
+N5 I3 train 300012 direction_fault
+N5 C1 train 300012 spatial_fault
+N5 C2 train 300012 temporal_fault
+N5 C3 train 300012 direction_fault
+N5 C4 train 300012 spatial_fault
+N6 I3 train 300012
+N6 C4 train 300012
+N5 I1 train 300013 temporal_fault
+N5 I2 train 300013 direction_fault
+N5 I3 train 300013 spatial_fault
+N5 C1 train 300013 temporal_fault
+N5 C2 train 300013 direction_fault
+N5 C3 train 300013 spatial_fault
+N5 C4 train 300013 temporal_fault
+N6 I3 train 300013
+N6 C4 train 300013
+N5 I1 train 300014 direction_fault
+N5 I2 train 300014 spatial_fault
+N5 I3 train 300014 temporal_fault
+N5 C1 train 300014 direction_fault
+N5 C2 train 300014 spatial_fault
+N5 C3 train 300014 temporal_fault
+N5 C4 train 300014 direction_fault
+N6 I3 train 300014
+N6 C4 train 300014
+N5 I1 train 300015 spatial_fault
+N5 I2 train 300015 temporal_fault
+N5 I3 train 300015 direction_fault
+N5 C1 train 300015 spatial_fault
+N5 C2 train 300015 temporal_fault
+N5 C3 train 300015 direction_fault
+N5 C4 train 300015 spatial_fault
+N6 I3 train 300015
+N6 C4 train 300015
+N5 I1 train 300016 temporal_fault
+N5 I2 train 300016 direction_fault
+N5 I3 train 300016 spatial_fault
+N5 C1 train 300016 temporal_fault
+N5 C2 train 300016 direction_fault
+N5 C3 train 300016 spatial_fault
+N5 C4 train 300016 temporal_fault
+N6 I3 train 300016
+N6 C4 train 300016
+N5 I1 train 300017 direction_fault
+N5 I2 train 300017 spatial_fault
+N5 I3 train 300017 temporal_fault
+N5 C1 train 300017 direction_fault
+N5 C2 train 300017 spatial_fault
+N5 C3 train 300017 temporal_fault
+N5 C4 train 300017 direction_fault
+N6 I3 train 300017
+N6 C4 train 300017
+N5 I1 train 300018 spatial_fault
+N5 I2 train 300018 temporal_fault
+N5 I3 train 300018 direction_fault
+N5 C1 train 300018 spatial_fault
+N5 C2 train 300018 temporal_fault
+N5 C3 train 300018 direction_fault
+N5 C4 train 300018 spatial_fault
+N6 I3 train 300018
+N6 C4 train 300018
+N5 I1 train 300019 temporal_fault
+N5 I2 train 300019 direction_fault
+N5 I3 train 300019 spatial_fault
+N5 C1 train 300019 temporal_fault
+N5 C2 train 300019 direction_fault
+N5 C3 train 300019 spatial_fault
+N5 C4 train 300019 temporal_fault
+N6 I3 train 300019
+N6 C4 train 300019
+N5 I1 train 300020 direction_fault
+N5 I2 train 300020 spatial_fault
+N5 I3 train 300020 temporal_fault
+N5 C1 train 300020 direction_fault
+N5 C2 train 300020 spatial_fault
+N5 C3 train 300020 temporal_fault
+N5 C4 train 300020 direction_fault
+N6 I3 train 300020
+N6 C4 train 300020
+N5 I1 train 300021 spatial_fault
+N5 I2 train 300021 temporal_fault
+N5 I3 train 300021 direction_fault
+N5 C1 train 300021 spatial_fault
+N5 C2 train 300021 temporal_fault
+N5 C3 train 300021 direction_fault
+N5 C4 train 300021 spatial_fault
+N6 I3 train 300021
+N6 C4 train 300021
+N5 I1 train 300022 temporal_fault
+N5 I2 train 300022 direction_fault
+N5 I3 train 300022 spatial_fault
+N5 C1 train 300022 temporal_fault
+N5 C2 train 300022 direction_fault
+N5 C3 train 300022 spatial_fault
+N5 C4 train 300022 temporal_fault
+N6 I3 train 300022
+N6 C4 train 300022
+N5 I1 train 300023 direction_fault
+N5 I2 train 300023 spatial_fault
+N5 I3 train 300023 temporal_fault
+N5 C1 train 300023 direction_fault
+N5 C2 train 300023 spatial_fault
+N5 C3 train 300023 temporal_fault
+N5 C4 train 300023 direction_fault
+N6 I3 train 300023
+N6 C4 train 300023
+N5 I1 train 300024 spatial_fault
+N5 I2 train 300024 temporal_fault
+N5 I3 train 300024 direction_fault
+N5 C1 train 300024 spatial_fault
+N5 C2 train 300024 temporal_fault
+N5 C3 train 300024 direction_fault
+N5 C4 train 300024 spatial_fault
+N6 I3 train 300024
+N6 C4 train 300024
+N5 I1 train 300025 temporal_fault
+N5 I2 train 300025 direction_fault
+N5 I3 train 300025 spatial_fault
+N5 C1 train 300025 temporal_fault
+N5 C2 train 300025 direction_fault
+N5 C3 train 300025 spatial_fault
+N5 C4 train 300025 temporal_fault
+N6 I3 train 300025
+N6 C4 train 300025
+N5 I1 train 300026 direction_fault
+N5 I2 train 300026 spatial_fault
+N5 I3 train 300026 temporal_fault
+N5 C1 train 300026 direction_fault
+N5 C2 train 300026 spatial_fault
+N5 C3 train 300026 temporal_fault
+N5 C4 train 300026 direction_fault
+N6 I3 train 300026
+N6 C4 train 300026
+N5 I1 train 300027 spatial_fault
+N5 I2 train 300027 temporal_fault
+N5 I3 train 300027 direction_fault
+N5 C1 train 300027 spatial_fault
+N5 C2 train 300027 temporal_fault
+N5 C3 train 300027 direction_fault
+N5 C4 train 300027 spatial_fault
+N6 I3 train 300027
+N6 C4 train 300027
+N5 I1 train 300028 temporal_fault
+N5 I2 train 300028 direction_fault
+N5 I3 train 300028 spatial_fault
+N5 C1 train 300028 temporal_fault
+N5 C2 train 300028 direction_fault
+N5 C3 train 300028 spatial_fault
+N5 C4 train 300028 temporal_fault
+N6 I3 train 300028
+N6 C4 train 300028
+N5 I1 train 300029 direction_fault
+N5 I2 train 300029 spatial_fault
+N5 I3 train 300029 temporal_fault
+N5 C1 train 300029 direction_fault
+N5 C2 train 300029 spatial_fault
+N5 C3 train 300029 temporal_fault
+N5 C4 train 300029 direction_fault
+N6 I3 train 300029
+N6 C4 train 300029
+N5 I1 train 300030 spatial_fault
+N5 I2 train 300030 temporal_fault
+N5 I3 train 300030 direction_fault
+N5 C1 train 300030 spatial_fault
+N5 C2 train 300030 temporal_fault
+N5 C3 train 300030 direction_fault
+N5 C4 train 300030 spatial_fault
+N6 I3 train 300030
+N6 C4 train 300030
+N5 I1 train 300031 temporal_fault
+N5 I2 train 300031 direction_fault
+N5 I3 train 300031 spatial_fault
+N5 C1 train 300031 temporal_fault
+N5 C2 train 300031 direction_fault
+N5 C3 train 300031 spatial_fault
+N5 C4 train 300031 temporal_fault
+N6 I3 train 300031
+N6 C4 train 300031
+N5 I1 train 300032 direction_fault
+N5 I2 train 300032 spatial_fault
+N5 I3 train 300032 temporal_fault
+N5 C1 train 300032 direction_fault
+N5 C2 train 300032 spatial_fault
+N5 C3 train 300032 temporal_fault
+N5 C4 train 300032 direction_fault
+N6 I3 train 300032
+N6 C4 train 300032
+N5 I1 train 300033 spatial_fault
+N5 I2 train 300033 temporal_fault
+N5 I3 train 300033 direction_fault
+N5 C1 train 300033 spatial_fault
+N5 C2 train 300033 temporal_fault
+N5 C3 train 300033 direction_fault
+N5 C4 train 300033 spatial_fault
+N6 I3 train 300033
+N6 C4 train 300033
+N5 I1 train 300034 temporal_fault
+N5 I2 train 300034 direction_fault
+N5 I3 train 300034 spatial_fault
+N5 C1 train 300034 temporal_fault
+N5 C2 train 300034 direction_fault
+N5 C3 train 300034 spatial_fault
+N5 C4 train 300034 temporal_fault
+N6 I3 train 300034
+N6 C4 train 300034
+N5 I1 train 300035 direction_fault
+N5 I2 train 300035 spatial_fault
+N5 I3 train 300035 temporal_fault
+N5 C1 train 300035 direction_fault
+N5 C2 train 300035 spatial_fault
+N5 C3 train 300035 temporal_fault
+N5 C4 train 300035 direction_fault
+N6 I3 train 300035
+N6 C4 train 300035
+N6 I3 train 300036
+N6 C4 train 300036
+N6 I3 train 300037
+N6 C4 train 300037
+N6 I3 train 300038
+N6 C4 train 300038
+N6 I3 train 300039
+N6 C4 train 300039
+N6 I3 train 300040
+N6 C4 train 300040
+N6 I3 train 300041
+N6 C4 train 300041
+N6 I3 train 300042
+N6 C4 train 300042
+N6 I3 train 300043
+N6 C4 train 300043
+N6 I3 train 300044
+N6 C4 train 300044
+N6 I3 train 300045
+N6 C4 train 300045
+N6 I3 train 300046
+N6 C4 train 300046
+N6 I3 train 300047
+N6 C4 train 300047
+N6 I3 train 300048
+N6 C4 train 300048
+N6 I3 train 300049
+N6 C4 train 300049
+N6 I3 train 300050
+N6 C4 train 300050
+N6 I3 train 300051
+N6 C4 train 300051
+N6 I3 train 300052
+N6 C4 train 300052
+N6 I3 train 300053
+N6 C4 train 300053
+N6 I3 train 300054
+N6 C4 train 300054
+N6 I3 train 300055
+N6 C4 train 300055
+N6 I3 train 300056
+N6 C4 train 300056
+N6 I3 train 300057
+N6 C4 train 300057
+N6 I3 train 300058
+N6 C4 train 300058
+N6 I3 train 300059
+N6 C4 train 300059
+N6 I3 train 300060
+N6 C4 train 300060
+N6 I3 train 300061
+N6 C4 train 300061
+N6 I3 train 300062
+N6 C4 train 300062
+N6 I3 train 300063
+N6 C4 train 300063
+N6 I3 train 300064
+N6 C4 train 300064
+N6 I3 train 300065
+N6 C4 train 300065
+N6 I3 train 300066
+N6 C4 train 300066
+N6 I3 train 300067
+N6 C4 train 300067
+N6 I3 train 300068
+N6 C4 train 300068
+N6 I3 train 300069
+N6 C4 train 300069
+N6 I3 train 300070
+N6 C4 train 300070
+N6 I3 train 300071
+N6 C4 train 300071
+N5 I1 val 300800 direction_fault
+N5 I2 val 300800 spatial_fault
+N5 I3 val 300800 temporal_fault
+N5 C1 val 300800 direction_fault
+N5 C2 val 300800 spatial_fault
+N5 C3 val 300800 temporal_fault
+N5 C4 val 300800 direction_fault
+N6 I3 val 300800
+N6 C4 val 300800
+N5 I1 val 300801 spatial_fault
+N5 I2 val 300801 temporal_fault
+N5 I3 val 300801 direction_fault
+N5 C1 val 300801 spatial_fault
+N5 C2 val 300801 temporal_fault
+N5 C3 val 300801 direction_fault
+N5 C4 val 300801 spatial_fault
+N6 I3 val 300801
+N6 C4 val 300801
+N5 I1 val 300802 temporal_fault
+N5 I2 val 300802 direction_fault
+N5 I3 val 300802 spatial_fault
+N5 C1 val 300802 temporal_fault
+N5 C2 val 300802 direction_fault
+N5 C3 val 300802 spatial_fault
+N5 C4 val 300802 temporal_fault
+N6 I3 val 300802
+N6 C4 val 300802
+N5 I1 val 300803 direction_fault
+N5 I2 val 300803 spatial_fault
+N5 I3 val 300803 temporal_fault
+N5 C1 val 300803 direction_fault
+N5 C2 val 300803 spatial_fault
+N5 C3 val 300803 temporal_fault
+N5 C4 val 300803 direction_fault
+N6 I3 val 300803
+N6 C4 val 300803
+N6 I3 val 300804
+N6 C4 val 300804
+N6 I3 val 300805
+N6 C4 val 300805
+N6 I3 val 300806
+N6 C4 val 300806
+N6 I3 val 300807
+N6 C4 val 300807

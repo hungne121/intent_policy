@@ -1,7 +1,7 @@
 """Build the step-2 training sets (07/QĐ-HL B, 03/TTr-HL #3-#5) from collection shards or one collection root.
 
 Input: `--src` paths, each either ONE collection root (holds hrc_observed / hrc_forecast, e.g. the preview root
-outputs/diag/preview_d1_1118/ds) or a folder of shard roots (hrc-ds-0.5: one root per shard `<group>_<task>_<split>_<seed>
+outputs/_archive/diag/preview_d1_1118/ds) or a folder of shard roots (hrc-ds-0.5: one root per shard `<group>_<task>_<split>_<seed>
 [_<fault>]`, finished = `DONE` marker; workstation/rent/run_collect_list.sh). Kept: grade-A episodes (66/QĐ-DL, grade
 re-derived from the stored summaries) of the groups `--groups` (default N1 N5 N6; N5 exists only in hrc_forecast).
 The split is the recorded one, checked against the seed ranges of configs/hrc/collection.yaml; a test seed (300900-
@@ -19,8 +19,8 @@ root gets its stats.json recomputed from its own episodes' per-episode stats (me
 compute_episode_stats) with LeRobot's `aggregate_stats`; train therefore has train-only statistics
 (`meta/stats_source.json` records this).
 
-    ./run.sh -m tools.build_train_set --src outputs/datasets_hrc_pod/shards_d1 --out outputs/datasets_hrc_train/d1
-    ./run.sh -m tools.build_train_set --src outputs/diag/preview_d1_1118/ds --out <tmp> --debug-holdout-val 2   (smoke)
+    ./run.sh -m tools.build_train_set --src outputs/ket_qua_giai_doan_1/1_du_lieu/hrc_ds_0_5_meta/shards_d1 --out outputs/datasets_hrc_train/d1
+    ./run.sh -m tools.build_train_set --src outputs/_archive/diag/preview_d1_1118/ds --out <tmp> --debug-holdout-val 2   (smoke)
 Training uses this output only after the user approved the data (CLAUDE.md: BB + QĐ; 03/TTr-HL #7: pilot only).
 """
 import argparse
@@ -33,6 +33,7 @@ import numpy as np
 import yaml
 
 from intent_policy.data.episode_quality import observable
+from intent_policy.data.episode_validator import N5_MIN_EFFECT
 
 ROOT = Path(__file__).resolve().parents[1]
 MODES = {'observed': 'D_observed', 'forecast': 'D_forecast'}
@@ -42,7 +43,14 @@ def episode_grade(shard, meta):
     """66/QĐ-DL grade of one recorded episode (A as recorded, or a non-A whose only violations are unobservable).
     An N5 episode whose injected forecast failed the injector's own consistency check (reason "fault_checks [...]":
     start_tol / jump_tol / bone_tol of configs/hrc/collection.yaml n5.checks) is never A (lead, 18/11)."""
-    if any('fault_checks' in str(r) for r in meta.get('reject_reasons') or []):
+    if any(str(r).startswith('fault_') for r in meta.get('reject_reasons') or []):   # fault_checks / fault_not_applied / fault_weak
+        return 'C'
+    fc = meta.get('fault_checks') or {}
+    if fc.get('fault_applied') and float(fc.get('max_wrist_shift_1s_m') or 0.) < N5_MIN_EFFECT:
+        return 'C'                       # ADR-DL-04: episodes collected before the gate existed are filtered here
+    # QD-DL-80/81 (29/11): the posture gate (tools/seed_gate.py) is a reject reason too; the old 'posture:side_bend' (any tick,
+    # reaching included) is not, since QD-DL-81 only rejects a side lean while the hand is still ('posture:side_bend_still')
+    if any(str(r).startswith('posture:') and str(r) != 'posture:side_bend' for r in meta.get('reject_reasons') or []):
         return 'C'
     if meta.get('quality_grade') == 'A':
         return 'A'
@@ -50,7 +58,7 @@ def episode_grade(shard, meta):
     if not f.exists():
         return meta.get('quality_grade', 'C')
     s = json.loads(f.read_text())
-    bad = (not s['success'] or any('fault_checks' in str(r) for r in s.get('reject_reasons', [])) or not s.get('robot_limits_ok', True)
+    bad = (not s['success'] or any(str(r).startswith('fault_') for r in s.get('reject_reasons', [])) or not s.get('robot_limits_ok', True)
            or any('start pose' in r or 'frames' in r for r in s.get('reject_reasons', []))
            or any(v.get('violation') and observable(v) for v in s.get('contact_classes', {}).values()))
     return 'C' if bad else 'A'

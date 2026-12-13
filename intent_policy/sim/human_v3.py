@@ -72,6 +72,25 @@ class HumanV3:
         self.lean_rate = float(cfg.get('lean_rate_deg_s', 40.)); self.lean_dt = float(cfg.get('lean_dt_s', .05))
         self.rest_lean_free = bool(cfg.get('rest_lean_free', False))   # 29/QĐ-HL: no lean for the resting arm
         self.reach_margin = float(cfg.get('reach_margin', .9)); self.max_extension = float(cfg.get('max_extension', .95))
+        # 73/QĐ-DL (25/11, off = the collected-data behaviour of 72/QĐ-DL): natural posture. (1) Each palm rests at the
+        # relaxed spot of 47/QĐ-DL (`idle_palm_offset`: forward / outward / down of the shoulder) kept inside the lean-free
+        # reach: the straight-arm hanging palm of the T-pose is 1.04x the arm chain, so lean_needed tilted the trunk ~20 deg
+        # sideways / backwards at every rest (all 10 tasks, outputs/hrc_ds_1_0/human_debug_1125). (2) A palm target more than
+        # `cross_allow_m` past the chest midline turns the upper body about the vertical (yaw, <= max_yaw_deg) before any
+        # waist lean, so the arm does not cross the chest.
+        self.natural = bool(cfg.get('natural_posture', False))
+        self.idle_palm_offset = np.asarray(cfg.get('idle_palm_offset', [.12, .07, .50]), float)
+        self.hang_blend = float(cfg.get('hang_blend_m') or .10)
+        self.cross_allow = float(cfg.get('cross_allow_m', .05))
+        self.max_yaw = np.radians(float(cfg.get('max_yaw_deg', 35.)))
+        self.yaw_rate = float(cfg.get('yaw_rate_deg_s', self.lean_rate))
+        self._yaw_prev = 0.
+        # 74/QĐ-DL (natural only): one person for every task. Trunk (lean + yaw) rate; arm segment roll rate (the roll is
+        # carried over from the previous tick and only turned towards a WELL-DEFINED target roll, so a bone passing the
+        # palm-normal direction no longer spins its segment: 400-3500 deg/s jumps on the standalone bench, 25/11).
+        self.trunk_rate = float(cfg.get('trunk_rate_deg_s', 120.))
+        self.twist_rate = float(cfg.get('twist_rate_deg_s', 360.))
+        self._Rarm_prev = {}
         self.hang_deg = float(cfg.get('hang_deg', 78.))                   # rest: arms hanging, this far down from the T-pose
         self._lean_prev = 0.
         self.palm_T = {s: np.asarray(old['palm'][s], float) for s in 'lr'}               # asset-frame palm centres (T-pose)
@@ -223,8 +242,43 @@ class HumanV3:
         if blend < 1. and angle > 1e-6: aim = rotation(np.cross(fore, aim), blend * angle) @ fore
         return rot(aim)
 
+    @staticmethod
+    def _hip_deg(th_deg):
+        """74/QĐ-DL: hip part (deg) of a total forward bend th_deg, lumbar:hip ratio 1.9 / 0.9 / 0.4 over 0-30 / 30-60 /
+        60-90 deg (Esola, McClure, Fitzgerald, Siegler 1996, Spine 21(1))."""
+        t = abs(th_deg)
+        h = min(t, 30.) / 2.9 + min(max(t - 30., 0.), 30.) / 1.9 + max(t - 60., 0.) / 1.4
+        return float(np.copysign(h, th_deg))
+
+    def _hinge(self, k, axis, th):
+        """74/QĐ-DL natural: lumbopelvic bend - the hip part about the hip-joint centre (pelvis + upper body; legs fixed),
+        the rest about Spine1 (upper body)."""
+        h = np.radians(self._hip_deg(np.degrees(th))); hip = .5 * (k[1] + k[2])
+        out = np.array(k, float); ub = np.asarray(UPPER_BODY); top = np.asarray([0] + UPPER_BODY)
+        out[top] = hip + (out[top] - hip) @ rotation(axis, h).T
+        sp = out[3].copy()
+        out[ub] = sp + (out[ub] - sp) @ rotation(axis, th - h).T
+        return out
+
+    def _hinge_point(self, k, p, axis, th):
+        h = np.radians(self._hip_deg(np.degrees(th))); hip = .5 * (k[1] + k[2]); Rh = rotation(axis, h)
+        p1 = hip + Rh @ (p - hip); sp1 = hip + Rh @ (k[3] - hip)
+        return sp1 + rotation(axis, th - h) @ (p1 - sp1)
+
     def lean_needed(self, k, palm, s):
         """Smallest waist lean (about Spine1) bringing `palm` within reach of the shoulder of arm s."""
+        if self.natural:               # 74/QĐ-DL: lumbopelvic hinge, direction from the hip centre
+            sh = k[SHOULDER[s]]; hip = .5 * (k[1] + k[2])
+            reach = (self.L1[s] + self.L2[s] + self.Lp[s]) * self.reach_margin
+            dh = np.asarray(palm)[:2] - hip[:2]; dh = unit(dh) if np.linalg.norm(dh) > 1e-6 else self.forward[:2]
+            axis = np.cross([0., 0., 1.], [dh[0], dh[1], 0.])
+            gap = lambda th: np.linalg.norm(palm - self._hinge_point(k, sh, axis, th)) - reach
+            if gap(0.) <= 0: return 0., axis
+            if gap(self.max_lean) > 0: return self.max_lean, axis
+            lo, hi = 0., self.max_lean
+            for _ in range(30):
+                mid = .5 * (lo + hi); lo, hi = (mid, hi) if gap(mid) > 0 else (lo, mid)
+            return hi, axis
         spine, sh = k[3], k[SHOULDER[s]]
         reach = (self.L1[s] + self.L2[s] + self.Lp[s]) * self.reach_margin
         dh = np.asarray(palm)[:2] - spine[:2]; dh = unit(dh) if np.linalg.norm(dh) > 1e-6 else self.forward[:2]
@@ -242,6 +296,13 @@ class HumanV3:
         k = np.array(self.base if base is None else base, float)
         palm = np.asarray(palm, float)
         swivel_offsets = swivel
+        psi = 0.
+        if self.natural:               # 73/QĐ-DL: turn towards a target past the chest midline first (rate limited)
+            step_y = np.radians(self.trunk_rate) * self.lean_dt
+            psi = float(np.clip(self._yaw_needed(k, palm, self.active), self._yaw_prev - step_y, self._yaw_prev + step_y))
+            if abs(psi) > 1e-6:
+                Ry = rotation([0., 0., 1.], psi); spine = k[3].copy()
+                for i in UPPER_BODY: k[i] = spine + Ry @ (k[i] - spine)
         # waist lean fallback (rate limited): rotate the upper body about Spine1 when the palm is out of reach
         theta, axis = self.lean_needed(k, palm, self.active)
         if self.rest_lean_free:        # 29/QĐ-HL: only the lean beyond what the hanging arm itself needs
@@ -251,10 +312,12 @@ class HumanV3:
             if self.rest_lean_free:
                 th2 = max(0., th2 - self.lean_needed(k, self.palm_of(self.base, self.idle), self.idle)[0])
             if th2 > theta: theta, axis = th2, ax2
-        step = np.radians(self.lean_rate) * self.lean_dt
+        step = np.radians(self.trunk_rate if self.natural else self.lean_rate) * self.lean_dt
         theta = float(np.clip(theta, self._lean_prev - step, self._lean_prev + step))
         self._theta = theta
-        if abs(theta) > 1e-6:
+        if abs(theta) > 1e-6 and self.natural:
+            k = self._hinge(k, axis, theta)
+        elif abs(theta) > 1e-6:
             Rt = rotation(axis, theta); spine = k[3].copy()
             for i in UPPER_BODY: k[i] = spine + Rt @ (k[i] - spine)
         R = self.global_rotations(k)
@@ -270,11 +333,19 @@ class HumanV3:
             if up > 0:
                 medial = -SIDE[s] * (self.R_yaw @ np.array([0., 1., 0.]))
                 fore_normal = np.cos(np.pi * up) * PALM_DOWN + np.sin(np.pi * up) * medial
+            elif self.natural and (point_at is None or s != self.active):
+                # 73/QĐ-DL (as 47/QĐ-DL hang_blend): near its resting spot the palm turns from palm down to the thigh
+                w = 1. - np.linalg.norm(np.asarray(target, float) - self.hanging_palm(s)) / self.hang_blend
+                if w > 0:
+                    medial = -SIDE[s] * (rotation([0., 0., 1.], psi) @ self.R_yaw @ np.array([0., 1., 0.]))
+                    normal = unit((1. - min(w, 1.)) * PALM_DOWN + min(w, 1.) * medial)
             arm = self._arm(s, sh, np.asarray(target, float), normal, fore_normal, None, swivel)
             if fore_normal is not None and (point_at is None or s != self.active):
                 arm = self._level_hand(s, sh, np.asarray(target, float), normal, fore_normal, arm, up, swivel)
             if point_at is not None and s == self.active:
                 arm['R_hand'] = self._aim_hand(s, arm, np.asarray(point_at, float), aim_blend)
+            if self.natural and s in self._Rarm_prev:      # 74/QĐ-DL: continuous segment rolls
+                arm = self._smooth_arm(s, arm, normal, normal if fore_normal is None else fore_normal)
             k[ELBOW[s]] = arm['elbow']; k[WRIST[s]] = arm['wrist']
             for f in ARM_JOINTS[s][3:]:                                  # fingers follow the hand rotation
                 k[f] = arm['wrist'] + arm['R_hand'] @ (self.J0[f] - self.J0[WRIST[s]])
@@ -282,7 +353,7 @@ class HumanV3:
             arms[s] = arm
         a = arms.get(self.active)
         reached = a['palm'] if a is not None else k[WRIST[self.active]]
-        return dict(k=k, R=R, palm=reached, reach_error=float(np.linalg.norm(reached - palm)), lean=theta,
+        return dict(k=k, R=R, palm=reached, reach_error=float(np.linalg.norm(reached - palm)), lean=theta, yaw=psi, lean_axis=axis,
                     idle_palm=arms[self.idle]['palm'] if self.idle in arms else self.palm_of(k, self.idle),
                     arms=arms)
 
@@ -363,6 +434,8 @@ class HumanV3:
     def apply(self, data, palm, point_at=None, hand_shape='relaxed', palm_up=0., smooth=False, aim_blend=1.,
               shape_from=None, shape_progress=None, idle_palm=None, idle_shape=None, idle_palm_up=0., base=None):
         lean_prev = self._lean_prev
+        if self.natural and idle_palm is None:          # 73/QĐ-DL: the other arm rests at its relaxed spot (not straight down)
+            idle_palm = self.hanging_palm(self.idle)
         # 66/QĐ-DL: push memory. The correction found last tick is kept and decays (time constant ~0.3 s) instead of
         # vanishing: without it a 4 cm push out of the table one tick, a sideways push off a cup the next and nothing
         # the tick after made the C1 hand oscillate into the cup (5-15 mm, up to 936 N).
@@ -414,8 +487,10 @@ class HumanV3:
                 pose = self.pose(palm, point_at, palm_up, aim_blend, idle_palm, idle_palm_up, base, swivel=dict(self.swivel))
                 self._write(data, pose); mujoco.mj_kinematics(self.model, data)
                 self._palm_now = {self.active: pose['palm'], self.idle: pose['idle_palm']}
-        self._lean_prev = pose['lean']
-        self._palm_prev = {self.active: np.asarray(pose['palm']).copy(), self.idle: np.asarray(pose['idle_palm']).copy()}
+        self._lean_prev = pose['lean']; self._yaw_prev = pose['yaw']
+        if self.natural:
+            self._Rarm_prev = {s: {key: np.array(a[key]) for key in ('R_up', 'R_fo', 'R_hand')} for s, a in pose['arms'].items()}
+        self._palm_prev ={self.active: np.asarray(pose['palm']).copy(), self.idle: np.asarray(pose['idle_palm']).copy()}
         self._push_mem = {self.active: np.asarray(palm, float) - cmd_palm,
                           self.idle: None if cmd_idle is None else np.asarray(idle_palm, float) - cmd_idle}
         k, R = pose['k'], pose['R']
@@ -456,7 +531,52 @@ class HumanV3:
         return np.asarray(out, float)
 
     def hanging_palm(self, side):
-        return self.palm_of(self.base, side)
+        if not self.natural:
+            return self.palm_of(self.base, side)
+        # 73/QĐ-DL: relaxed spot of 47/QĐ-DL, scaled into the lean-free reach (no lean at rest)
+        f, o, dn = self.idle_palm_offset
+        v = self.R_yaw @ np.array([-f, SIDE[side] * o, -dn])
+        reach = .97 * (self.L1[side] + self.L2[side] + self.Lp[side]) * self.reach_margin
+        n = float(np.linalg.norm(v))
+        return self.base[SHOULDER[side]] + (v * (reach / n) if n > reach else v)
+
+    def _smooth_arm(self, s, arm, n_up, n_fo):
+        """74/QĐ-DL: each arm segment keeps the roll it had last tick, carried onto its new bone axis by the minimal swing;
+        it then turns towards the target roll of `_arm` at most `twist_rate`, and only as far as that target is defined
+        (the roll reference n is not parallel to the bone: weight 0 below sin 15 deg, 1 above sin 35 deg)."""
+        P = self._Rarm_prev[s]; step = np.radians(self.twist_rate) * self.lean_dt; out = dict(arm)
+        J0 = self.J0
+        for key, aT, n in (('R_up', unit(J0[ELBOW[s]] - J0[SHOULDER[s]]), n_up),
+                           ('R_fo', unit(J0[WRIST[s]] - J0[ELBOW[s]]), n_fo),
+                           ('R_hand', unit(J0[WRIST[s]] - J0[ELBOW[s]]), n_fo)):
+            Rd, Rp = arm[key], P[key]
+            d = unit(Rd @ aT)
+            Rs = _swing(Rp @ aT, d) @ Rp
+            q = np.cross(aT, [0., 0., 1.]); q = unit(q if np.linalg.norm(q) > 1e-6 else np.cross(aT, [1., 0., 0.]))
+            u, v = Rs @ q, Rd @ q
+            tw = float(np.arctan2(np.dot(np.cross(u, v), d), np.dot(u, v)))
+            cond = np.sqrt(max(0., 1. - float(np.dot(unit(n), d)) ** 2))
+            w = float(np.clip((cond - np.sin(np.radians(15.))) / (np.sin(np.radians(35.)) - np.sin(np.radians(15.))), 0., 1.))
+            out[key] = rotation(d, float(np.clip(w * tw, -step, step))) @ Rs
+        return out
+
+    def _yaw_needed(self, k, palm, s):
+        """73/QĐ-DL: smallest upper-body yaw (rad, about the vertical through Spine1) keeping the palm target of arm s at
+        most `cross_allow` past the chest midline, capped at max_yaw; 0 when the target is not past it."""
+        spine = k[3]; lat0 = self.R_yaw @ np.array([0., 1., 0.])          # +: the person's right
+        lat = lambda psi: SIDE[s] * float(np.dot(np.asarray(palm) - spine, rotation([0., 0., 1.], psi) @ lat0))
+        if lat(0.) >= -self.cross_allow:
+            return 0.
+        for sgn in (1., -1.):                       # the sense that brings the target towards the arm's side
+            if lat(sgn * self.max_yaw) <= lat(0.):
+                continue
+            if lat(sgn * self.max_yaw) < -self.cross_allow:
+                return sgn * self.max_yaw
+            lo, hi = 0., self.max_yaw
+            for _ in range(30):
+                mid = .5 * (lo + hi); lo, hi = (mid, hi) if lat(sgn * mid) < -self.cross_allow else (lo, mid)
+            return sgn * hi
+        return 0.
 
     def clamp(self, palm):
         return np.asarray(palm, float)

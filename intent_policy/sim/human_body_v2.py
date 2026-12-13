@@ -105,7 +105,7 @@ class HumanBody:
         # `hang_blend_m` (decision 47/QĐ-DL step 1): within this distance of its own hanging rest target the active palm
         # turns from palm down to the hanging orientation (palm to the thigh), as the idle arm hangs. I2 / I3 / C4 rest
         # the active hand at that hanging spot: palm down there, the hand's edge sank 88 mm into the thigh, and no
-        # palm-down position within 12 cm cleared it (outputs/diag/self_pen_2026-11-06/rest_search.py). Absent: palm down.
+        # palm-down position within 12 cm cleared it (outputs/_archive/diag/self_pen_2026-11-06/rest_search.py). Absent: palm down.
         self.hang_blend = float(cfg['hang_blend_m']) if cfg.get('hang_blend_m') is not None else None
         # `hang_rest_upright` (47/QĐ-DL step 1): the hanging rest of each side (I2 / C4 rest_by_side) is taken with
         # both arms hanging and the torso upright (`hanging_palm`). The old way posed the other arm reaching to

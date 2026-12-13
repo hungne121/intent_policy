@@ -31,7 +31,7 @@ changelog:
 #
 # Sources
 #  M  = measured on the expert, frozen pre-change package (git f40772a), tools.collect N1 val 300800-300802,
-#       observed + forecast, outputs/diag/event_detector_1118/ds_before + measure.py: the expert's world state at the
+#       observed + forecast, outputs/_archive/diag/event_detector_1118/ds_before + measure.py: the expert's world state at the
 #       tick it raised the old flag. Margin rule (one rule for all): mean + 3 sd of that value, rounded UP to the next
 #       1 mm (distances) / 0.01 m/s (speeds). Values in MEASUREMENTS.md.
 #  S  = unchanged scenario literal (moved here from intent_policy/scenarios/*.py, same value, same date of origin).
@@ -42,6 +42,9 @@ I1:
     decel_m_s2: 1.0                     # station controller.work_accel_m_s2: speed bound sqrt(2 a xy_tol) = can stop aligned
     grasp_dz_m: 0.024                   # station controller.grasp_dz_m: lowest TCP height of "over the cup" (grasp height)
     rest_z_m: 0.82                      # i1_expert home z: above it the robot is resting, not prepared
+    xy_rule: under_open_hand            # 21/QĐ-KT (05/12/2026): the cup centre under the open hand (<= opening / 2 = 42.5 mm) and the
+                                        #   nearest cup, as a person sees "the robot is over that cup"; was 'aligned' (8.5 mm, 12/QĐ-KT).
+                                        #   R3A I1 3-cup runs 05/12: 9/20 episodes ended waiting 1.8-4.9 cm off the next cup
                                         # xy_tol = (gripper opening now - cup diameter from the scene model) / 2 (8.5 mm open)
                                         # 1.0 (measured, expert precision, replaced): xy 5 mm, z +-3 mm, v 0.14 m/s
 I2:
@@ -92,7 +95,16 @@ W3:
 # ---------------------------------------------------------------------------------------------- SCORING ONLY
 # 10/QĐ-KT rule 7: metric events (MetricTracker in events.py). Never read by the person. Map: EVENT_MAP.md.
 metric:
-  version: metric-events-1.1
+  version: metric-events-1.3            # 12/12/2026 KT-27: 1.3 = C3 tray close-interaction exemption, ordered steps counted only
+                                        #   after their predecessors (OC; steps already true at t 0). 1.2 (05/12) = 22/QĐ-KT TSync
+                                        #   milestones, 23/QĐ-KT CT start, 24/QĐ-KT Rsp + SSM speeds
+  ordered_steps_need_predecessors: true # KT-27 #7: C2 objects_back / brush_on_stand and C3 tray_back hold at t 0, before any work
+                                        #   (OC capped at 0.6 / 0.5 for every model and the expert)
+  tsync_rule: finish                    # 22/QĐ-KT: person finished own part <-> robot finished the complementary part (I / C; W n/a)
+  rsp_rule: signed                      # 24/QĐ-KT bản 2: Rsp = t_useful_onset - t_trigger, signed (< 0: anticipated); Hoffman 2019 functional delay, MAD-TN
+  onset_rule: sustained                 # 24/QĐ-KT bản 2: useful-action onset = start of >= onset_min_ticks consecutive approach ticks,
+  onset_min_ticks: 5                    #   not before the round starts (0.25 s = 5 ticks: one ballistic segment, not a 1-tick jitter)
+  ct_start_rule: person_intended        # 23/QĐ-KT bản 2: CT from the person's intended start (end of its scripted rest), not t = 0
   hand_still_max_m_s: 0.08              # M: person's hand speed while it waits / offers (I1 wait_robot, C1 wait_cup_clear,
                                         #    C2 wait_robot_grip + hold_obj, C4 wait_part; first 3 ticks of a wait skipped):
                                         #    0.0050 +- 0.0219 m/s (n 3745, max 0.21) -> 0.0708 -> 0.08 m/s
@@ -101,6 +113,7 @@ metric:
   c4_palm_receive_xy_m: 0.011           # M: C4 palm xy - receive point (socket xy - 2 cm in y) while waiting for the part
                                         #    0.4 +- 3.4 mm (n 1604, max 51) -> 10.5 -> 11 mm
   safety:                               # 11/QĐ-KT C2 / C5; declared 18/11/2026 21:4x BEFORE any model evaluation with it
+    ssm_speeds: directed                # 24/QĐ-KT: approach speeds along the TCP -> palm line (was: absolute speeds)
     distmax_m: 10.0                     # mj_geomDistance search bound >> station size (2 m): no pair is cut off (test_events)
     static_thresholds_m: [0.0, 0.04, 0.08]   # sensitivity only: 0 = contact; 0.04 expert_keep_clear, 0.08 trial clearance
                                         # (56/QĐ-DL design values, NOT ISO); the rule is S_p(t) (events.py SafetyAudit)
@@ -115,6 +128,13 @@ metric:
         robot_grip_dz_m: 0.024          # G: station grasp_dz_m
         robot_approach_m: 0.064         # G: c2_expert final approach 0.06 m above the grasp + goto tol 0.004
         hand_object_m: 0.055            # G: |PALM_TO_CLOTH| 0.051 (scenarios/c2.py) + goto tol 0.004
+      C3:                               # KT-27 #8: the tray is lifted TOGETHER; the expert's grasp of its own handle while the person
+        reason: shared tray lift (both hold the tray)   # holds the tray was a verified clearance violation in 4/4 expert runs (11/12)
+        objects: [tray]
+        grasp_geom: tray_handle_robot   # G: scenarios/c3.py robot handle geom
+        robot_grip_dz_m: 0.024          # G: station grasp_dz_m
+        robot_approach_m: 0.104         # G: c3_expert final approach 0.10 m above the handle grasp + goto tol 0.004
+        hand_object_m: 0.06             # G: palm over the grip bar (scenarios/c3.py handle + 0.03) + 0.03 (not used when held)
       C4:
         reason: part handed onto the open palm
         objects: [part0, part1, part2]

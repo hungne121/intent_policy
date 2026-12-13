@@ -1,0 +1,63 @@
+# CC-DMP as a frozen human-motion forecaster (06/QĐ-DB, 11/12/2026). Code: third_party/cc_dmp (unmodified, GPL-3),
+# data: tools/ccdmp_data.py, training: tools/ccdmp_train.py, runtime adapter: intent_policy/intent/ccdmp_forecast.py.
+repo: third_party/cc_dmp
+shim: third_party/cc_dmp/shim            # mamba_ssm.Mamba -> mambapy (pure PyTorch, same parameter names)
+
+model:                                   # CC-DMP defaults (third_party/cc_dmp/configs/default.yaml), D = 6 joints x 3
+  input_dim: 18
+  d_model: 256
+  num_mamba_blocks: 4
+  d_state: 16
+  d_conv: 4
+  expand: 2
+  max_seq_len: 128
+  head_hidden_dim: 512
+  num_basis: 20
+  tau_min: 0.1
+  alpha_z: 48.0
+  beta_z: 12.0
+  alpha_s: 3.0
+  num_steps: 200                         # K at inference (repo default)
+
+data:
+  obs_len: 50                            # CC-DMP setting: 2 s in, 1 s out at 25 Hz
+  pred_len: 25
+  rate_hz: 25.0
+  joints: [l_shoulder, r_shoulder, l_elbow, r_elbow, l_wrist, r_wrist]       # intent_policy MANICAST order
+  comad_markers: [9, 16, 7, 14, 13, 20]  # LShoulderBack, RShoulderBack, LElbowOut, RElbowOut, LWristOut, RWristOut
+  axes: comad                            # sim table frame -> CoMaD axes with pif.forecast.TO_COMAD
+  root: shoulder_mid_last_obs            # every frame minus the shoulder midpoint at the last observed frame
+  normalize: zscore                      # per dim, statistics of the CoMaD train windows, frozen with the model
+  comad:
+    dir: third_party/manicast/data/comad_data
+    tasks: [handover, reactive_stirring, table_setting]
+    stride: {train: 2, val: 5, test: 5}
+    ignore: {Prithwish: [handover_0.json, handover_2.json, handover_4.json, handover_5.json, handover_8.json,
+                         handover_9.json, handover_21.json, handover_23.json],
+             Kushal: [table_setting_4.json, table_setting_5.json, table_setting_6.json, table_setting_7.json,
+                      table_setting_8.json, table_setting_9.json, table_setting_10.json]}   # ManiCast's CoMaD loader
+  sim:
+    dir: outputs/_inputs/human_motion/v8_sim_motion   # the data ManiCast was fine-tuned on (04/QĐ-DB)
+    val_last_episodes: 2                 # per scenario of train.npz (v8 has no val.npz)
+    stride: {train: 3, val: 5, test: 5}
+  out: outputs/ccdmp/data
+
+train:                                   # repo defaults except lambda_weight and the K=200 rollout (06/QĐ-DB §1.4)
+  batch_size: 32
+  lr: 1.0e-4
+  weight_decay: 1.0e-4
+  warmup_steps: 500
+  gradient_clip_val: 1.0
+  lambda_traj: 1.0
+  lambda_smooth: 0.5
+  lambda_goal: 0.3
+  lambda_weight: 0.0                     # repo 0.3: GT weights ill-conditioned (cond 2e18)
+  lambda_tau: 0.1
+  multi_horizon: true
+  train_rollout_K: 200                   # repo uses K = H <= 25: forward Euler unstable for K <~ 40
+  seed: 42
+  checkpoint_every_n_epochs: 5           # plus best (val/trajectory) and last
+  stages:
+    comad: {epochs: 40, warmup_epochs: 5}
+    sim: {epochs: 25, warmup_epochs: 0, init: comad}
+  out: outputs/ccdmp/runs

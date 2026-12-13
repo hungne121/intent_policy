@@ -2,4 +2,6 @@
 # grasp_sequence_retry_ok: a consecutive re-grasp of the SAME object (retry after a missed attach / a drop) does not by
 #   itself fail the I3 grasp-sequence rule. Target in the receive tray, unmoved other cakes (STAY_TOL 10 mm), final state and
 #   physics are still checked. A re-grasp of a different object is not a retry.
-grasp_sequence_retry_ok: false
+# 12/12/2026 KT-27 #10: true for eval-rules-2026-12-12 (31/QĐ-HL approved this evaluator; a missed attach followed by a second
+#   grasp of the same cake is the recovery the benchmark wants, not a wrong choice). false = rules of the thesis numbers.
+grasp_sequence_retry_ok: true

@@ -84,6 +84,7 @@ def main():
                    help='PILOT DIAGNOSTIC ONLY: also write rejected episodes into the dataset with accepted=false, to '
                         'test LeRobot write / read-back / replay while no episode passes the physics gate. Refused '
                         'on the main dataset root.')
+    p.add_argument('--gate', action='store_true', help='QD-DL-77 (4): also reject on the scripted-person posture gate (tools/seed_gate.py)')
     a = p.parse_args()
     a.record_rejected = a.record_rejected or a.pilot_abc
     if a.record_rejected and a.root.resolve() == (ROOT / CFG['datasets']['root']).resolve():
@@ -114,6 +115,9 @@ def main():
     done = {m: recorders[m].recorded_ids() for m in modes}
     done_rejected = {p.parent.name for p in rejected_root.glob('*/summary.json')} if rejected_root.exists() else set()
     predictor = load_predictor()
+    if a.gate:
+        from tools import seed_gate
+        seed_gate.install()
     try:
         for task in a.tasks:
             var_cfg = task_cfg('n1', task); fault_cfg = task_cfg('n5', task)
@@ -132,6 +136,8 @@ def main():
                             rec = recorders[mode]
                             out = review_root if a.review_video else None
                             t0 = time.time()
+                            if a.gate:
+                                seed_gate.reset()
                             s = run_episode(task, mode, seed, predictor, out=out, recorder=rec, review=a.review_video,
                                             variant=variant, variation=variation, fault=spec,
                                             name_suffix=f'{a.group}_{seed}_' + ('' if fault_type is None else fault_type + '_'),
@@ -139,6 +145,12 @@ def main():
                             arrays = s.pop('_arrays', None)
                             grade, reasons = classify(s, rec.frames, round(s['duration_s'] * CFG['fps']),
                                                       CFG.get('quality', {}).get('review_allowed_contacts', False))
+                            posture = None
+                            if a.gate:
+                                posture = seed_gate.posture_summary(); bad = seed_gate.judge(posture)
+                                if bad and grade == 'A':
+                                    grade = 'G'
+                                reasons = list(reasons) + bad
                             ok = grade == 'A'
                             fault = s.get('fault') or {}
                             meta = jsonable({
@@ -158,7 +170,9 @@ def main():
                                 'expert_version': CFG['versions']['expert'], 'manicast_version': CFG['versions']['manicast'],
                                 'controller_version': CFG['versions']['controller'], 'schema_version': CFG['schema_version'],
                                 'dataset_version': CFG['dataset_version'], 'wall_s': round(time.time() - t0, 1),
-                                'final_positions': s['final_positions'], 'events': s['events']})
+                                'final_positions': s['final_positions'], 'events': s['events'],
+                                'variation_v2': ((s.get('human_plan_evaluator_only') or {}).get('layout') or {}).get('vspec'),
+                                'posture': posture})
                             meta['accepted'] = ok; meta['quality_grade'] = grade; meta['reject_reasons'] = reasons
                             if ok or a.record_rejected:
                                 idx = rec.accept(meta, arrays)
@@ -170,7 +184,7 @@ def main():
                                 (rej / 'summary.json').write_text(json.dumps(jsonable({**s, 'reject_reasons': reasons}), indent=2) + '\n')
                             row = {'episode_id': eid, 'quality_grade': grade, 'accepted': ok, 'episode_index': idx, 'reasons': reasons,
                                    'success': s['success'], 'duration_s': s['duration_s'], 'wall_s': meta['wall_s'],
-                                   'frames': rec.frames}
+                                   'frames': rec.frames, 'posture': posture}
                             with report.open('a') as f:
                                 f.write(json.dumps(row) + '\n')
                             print(json.dumps(row), flush=True)

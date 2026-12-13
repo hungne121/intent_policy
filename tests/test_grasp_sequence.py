@@ -78,8 +78,9 @@ def test_check_retry_still_requires_unmoved_cakes():
     assert i3.check(FakeEp(fin, init, [B, B]), INFO, retry_ok=True)[0]
 
 
-def test_check_default_is_old_evaluator():
-    fin, init = _scene()
-    assert not i3.check(FakeEp(fin, init, [B, B]), INFO)[0]               # configs default false
+def test_check_default_is_retry_evaluator():
+    fin, init = _scene()                                                    # 27/QĐ-KT #10 (12/12): configs default true
+    assert i3.check(FakeEp(fin, init, [B, B]), INFO)[0]
+    assert not i3.check(FakeEp(fin, init, [B, B]), INFO, retry_ok=False)[0]   # thesis numbers (old evaluator)
     assert i3.check(FakeEp(fin, init, [B]), INFO)[0]
     assert i3.check(FakeEp(fin, init, [B, B]), INFO, retry_ok=True)[0]

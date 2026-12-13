@@ -15,7 +15,7 @@ from intent_policy.policies.forecast_token import (ForecastEncoder, TcpFK, forec
 from intent_policy.policies.hri_act import HRIACTConfig, HRIACTPolicy
 
 ROOT = Path(__file__).resolve().parents[1]
-PREVIEW = ROOT / 'outputs/diag/preview_d1_1118/ds/hrc_forecast'
+PREVIEW = ROOT / 'outputs/_archive/diag/preview_d1_1118/ds/hrc_forecast'
 CAMS = ['observation.images.front_oblique', 'observation.images.overhead_oblique', 'observation.images.wrist']
 SMALL = dict(chunk_size=6, n_action_steps=1, dim_model=32, n_heads=4, dim_feedforward=64, n_encoder_layers=1,
              n_decoder_layers=1, latent_dim=8, pretrained_backbone_weights=None, use_vae=True, action_mode='continuous')

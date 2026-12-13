@@ -24,6 +24,9 @@ def sample_variation(seed, cfg):
             'start_shift_s': float(rng.uniform(*cfg['start_shift_s'])),
             'pause': None, 'robot_tcp_offset_m': [float(rng.uniform(-a, a)) for a in cfg['robot_tcp_offset_m']],
             'robot_tcp_offset_range_m': [float(a) for a in cfg['robot_tcp_offset_m']]}
+    from intent_policy.shared import layout_variation
+    if layout_variation.enabled():                 # 75/QĐ-DL: the start comes from the v2 start rest (>= 2 s), never earlier
+        spec['start_shift_s'] = 0.
     if rng.uniform() < float(cfg['pause']['probability']):
         spec['pause'] = {'after_s': float(rng.uniform(*cfg['pause']['after_s'])),
                          'duration_s': float(rng.uniform(*cfg['pause']['duration_s']))}

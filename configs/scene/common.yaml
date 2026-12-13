@@ -70,6 +70,13 @@ human:                              # HY-Motion 1.0 wooden mannequin (1.73 m), p
   facing_deg: 90                    # facing +Y, across the table (world yaw of the facing direction)
   active_arm: r                     # the gesturing arm (facing +Y, the human's right is +X); the other hangs relaxed
   max_lean_deg: 70                  # waist lean towards the palm target, only as far as the reach needs
+  natural_posture: true             # QD-DL-80 (29/11/2026): on for hrc-ds-1.0. 73/QĐ-DL (25/11): rest inside the lean-free reach + turn before lean (HumanV3); false =
+                                    #   the collected data (72/QĐ-DL); switching it on for data / eval is a separate decision
+  cross_allow_m: 0.05               # 73/QĐ-DL: palm target past the chest midline before the upper body turns (provisional)
+  max_yaw_deg: 35                   # 73/QĐ-DL: upper-body turn limit about the vertical (provisional, no source yet)
+  trunk_rate_deg_s: 120             # 74/QĐ-DL (natural): lean + yaw rate (provisional: turn-and-reach peaks reach 200 deg/s,
+                                    #   Pigeon et al. 2003; no forward-bend reaching figure found)
+  twist_rate_deg_s: 240             # 74/QĐ-DL (natural): arm segment roll rate (provisional; 90 deg pronation in ~0.4 s)
   head_pitch_deg: 20                # head tilted down towards the table
   hand_rest: [0.49, -0.40, 0.66]    # forearm resting on the table edge in front of the right shoulder
   proxy_radius: {palm: 0.032, forearm: 0.04, upperarm: 0.05, torso: 0.14, head: 0.10}   # distance / safety proxies;
@@ -115,3 +122,16 @@ robot_motion:
   tcp_speed_threshold: 0.02         # m/s; above => robot moving (robot_motion_start/end events)
   gripper_speed_threshold: 0.01     # m/s
   min_idle_s: 0.15                  # hysteresis before logging robot_motion_end
+
+# 13/12/2026 (người dùng, I2 phương án b): physics-only shape per task object. The visible geom keeps its shape (policy camera
+# images unchanged, no retraining); an invisible geom of this type/size carries contacts and mass. Applied by
+# scenarios/layout.py + sim/scene_builder_v2.py to EVERY run (collection, training replays, evaluation, demo).
+# I2 cake: visual ellipsoid (0.025, 0.025, 0.018). Measured (R3A I2 seed 300800, 13/12): the fingers closed 4.5-14 mm off the
+# centre at the expert's height, only one finger touched the round side and pushed the cake away (12 closes, no grasp).
+# Box half sizes = the ellipsoid's own (0.025, 0.025, 0.018): same footprint, resting height and top. Measured 13/12: with a
+# 0.021 box 1/4 failed seeds recovered (fingers stopped at opening 0.0436 before reaching the 0.042 faces); with 0.025 4/4
+# (R3A I2 300800 / 300811 / 300817 / 300819, outputs/hrc_ds_1_0/std_1213_runs/i2_box_check).
+collision_override:
+  I2:
+    cake: {type: box, size: [0.025, 0.025, 0.018]}
+

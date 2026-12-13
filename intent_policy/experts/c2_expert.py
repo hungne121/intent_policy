@@ -12,6 +12,14 @@ from intent_policy.shared.episode import marks_left
 from intent_policy.shared.forecast_planner import FOLLOW_KEEP_CLEAR, SAFETY_BAND
 
 
+def layout_of(ep):
+    """This episode's C2 layout (75/QĐ-DL variation v2): dust spots per object, offer point, standby, standoff y."""
+    lay = getattr(ep, 'layout', None) or {}
+    if lay.get('vspec') is None:
+        return SPOTS, HANDOVER, STANDBY, STATION['task_tuning']['C2']['prep_y_m']
+    return lay['spots'], np.asarray(lay['handover'], float), np.asarray(lay['standby'], float), float(lay['prep_y'])
+
+
 class Expert(BaseExpert):
     task, reading = 'C2', 'follow'
 
@@ -21,6 +29,7 @@ class Expert(BaseExpert):
 
     def run(self):
         ep = self.ep
+        SPOTS, OFFER, STANDBY, PREP_Y = layout_of(ep)    # 75/QĐ-DL (nominal constants when the variation is off)
         self.wiped = {}          # expert FSM only; the person reads the dust marks (events.py, 09/QĐ-KT)
         # 1. take the cloth where the human offers it (observed cloth pose; forecast of the offering hand in Intent)
         if self.forecast_mode:
@@ -30,7 +39,7 @@ class Expert(BaseExpert):
             # FOLLOW reading (54/QĐ-DL): the 1 s forecast end point heads for the brush on its stand
             yield from ep.wait(lambda: self.plan.heads_to(ep.pos('cloth')) or ep.human_phase in ('offer_cloth', 'wait_robot_grip'), 'wait_offer')
             ep.event('forecast_handover_prep')
-            yield from ep.goto(HANDOVER + [*ROBOT_GRIP_OFF, GRASP_DZ + .06], 'approach', keep_clear=FOLLOW_KEEP_CLEAR,
+            yield from ep.goto(OFFER + [*ROBOT_GRIP_OFF, GRASP_DZ + .06], 'approach', keep_clear=FOLLOW_KEEP_CLEAR,
                                until=lambda: ep.human_phase in ('offer_cloth', 'wait_robot_grip'))
             # follow the offering hand (1 s end point + hand-to-handle offset) just above the handle height, so only a
             # 3 cm descent remains when the hand stops; this is the deliberate handover approach (no keep-clear)
@@ -74,7 +83,7 @@ class Expert(BaseExpert):
                     if h is not None and h != hover:
                         hover, resting = h, False; ep.event('forecast_prep', object=h)
                     if hover is not None and not resting:
-                        goal = np.array([ep.pos(hover)[0], STATION['task_tuning']['C2']['prep_y_m'], STATION['task_tuning']['C2']['prep_z_m']])
+                        goal = np.array([ep.pos(hover)[0], PREP_Y, STATION['task_tuning']['C2']['prep_z_m']])
                         dist, _ = ep.validator.robot_near_human(include_held=True)
                         still = float(np.linalg.norm(ep.controller.follower.velocity)) < .01
                         if ep.reached(goal, .015):

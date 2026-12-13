@@ -11,7 +11,7 @@ import numpy as np
 from intent_policy.experts.base_expert import BaseExpert
 from intent_policy.scenarios.i1 import CUPS, COASTER_T, SPOTS
 from intent_policy.shared.sim_env import TRAVEL_Z, GRIP_CLOSED, GRASP_DZ
-from intent_policy.shared.forecast_planner import TARGET_RADIUS, FOLLOW_GOAL_CLEAR
+from intent_policy.shared.forecast_planner import TARGET_RADIUS, FOLLOW_GOAL_CLEAR, SSM_V2
 
 FOLLOW_Z = .80
 FOLLOW_CLEAR_Z = .84
@@ -62,11 +62,16 @@ class Expert(BaseExpert):
         yield from ep.goto(np.array([.28, .05, .82]), 'home')
         ep.phase = 'done'
 
+    def _spots(self):
+        """This episode's coaster row (75/QĐ-DL variation v2), else the nominal SPOTS."""
+        lay = getattr(self.ep, 'layout', None) or {}
+        return [np.asarray(p, float) for p in lay.get('spots', SPOTS)]
+
     def free_spots(self, carried):
         """Coaster spots with no coaster on them yet (observed positions of the coasters other than the carried one)."""
         ep = self.ep
         down = [ep.pos(f'coaster{i}')[:2] for i in range(3) if f'coaster{i}' != carried]
-        return {i: s for i, s in enumerate(SPOTS) if all(np.linalg.norm(c - s) > .03 for c in down)}
+        return {i: s for i, s in enumerate(self._spots()) if all(np.linalg.norm(c - s) > .03 for c in down)}
 
     def forecast_spot(self, free):
         """FOLLOW reading as a target cue (54/QĐ-DL): free spot nearest the forecast palm (1 s wrist end point + the
@@ -91,16 +96,17 @@ class Expert(BaseExpert):
                 guess = self.forecast_spot(self.free_spots(co))
                 if guess is not None and guess != spot:
                     spot = guess
-                    ep.event('ready_target', round=r, spot=SPOTS[spot].round(3).tolist())
+                    ep.event('ready_target', round=r, spot=self._spots()[spot].round(3).tolist())
             if spot is None:
                 yield ep.hold(GRIP_CLOSED)
             else:
-                yield self.plan.follow_step(self.ready_point(SPOTS[spot]), 'prepare', GRIP_CLOSED)
+                yield self.plan.follow_step(self.ready_point(self._spots()[spot]), 'prepare', GRIP_CLOSED)
 
     @staticmethod
     def ready_point(xy, z=READY_Z):
         """Ready point of a coaster spot: READY_DY on the robot side (+y) of it, at height `z`."""
-        return np.r_[xy[0], xy[1] + READY_DY, z]
+        dy = float(SSM_V2['follow_goal_clear_m']) if SSM_V2['follow'] else READY_DY   # QD-DL-78: closer under SSM v2
+        return np.r_[xy[0], xy[1] + dy, z]
 
     def cups_on(self):
         ep = self.ep; n = 0

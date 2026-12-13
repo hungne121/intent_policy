@@ -5,6 +5,8 @@ import numpy as np
 from intent_policy.shared.events import detector
 from intent_policy.scenarios.layout import make
 from intent_policy.shared.episode import hold, move
+from intent_policy.shared.sim_env import DT, STATION
+from intent_policy.shared import layout_variation as lv
 
 TASK, MAX_TICKS = 'C4', 1400
 SOCKETS = {i: np.array([x, -.06]) for i, x in enumerate((.16, .28, .40))}   # 55/QĐ-DL: 6 cm nearer the robot (reach)
@@ -24,13 +26,63 @@ VARIANTS = ('nominal', 'switch_before_commit', 'switch_after_commit')
 SWITCH_HOLD_S = {'switch_before_commit': (.6, 1.2), 'switch_after_commit': (2.95, 3.6)}
 
 
+PREP_XY = (.28, .12)                               # robot waiting point over the part row (c4_expert)
+PART_GAP_EXTRA_M = .01                             # variation v2 only: part row this much farther from the sockets (layout())
+
+
+def layout(seed, scene):
+    """Nominal C4 layout, or its 75/QĐ-DL variation v2 (TTr-DL-11): the socket row (with the robot's waiting point)
+    shifted / turned / spaced and mirrored about the person's midline (mirror: socket 0 and part 0 stand on the right,
+    indices and checks follow); each part straight behind its socket (clearance and reach rules below); the fixed assembly block moves with the middle socket
+    (not turned: the 8-fold collars are symmetric, the base tray keeps >= 1 cm round every socket at the extreme draw);
+    the person's spot moved."""
+    lay = {'sockets': {i: s.tolist() for i, s in SOCKETS.items()}, 'parts': {i: [float(s[0]), PART_Y] for i, s in SOCKETS.items()},
+           'prep': list(PREP_XY), 'vspec': None}
+    if not lv.enabled():
+        return lay
+    vs = lv.for_task(lv.spec(seed), 'C4'); mid = float(scene['human']['stand_xy'][0])
+    idx = sorted(SOCKETS)
+    P = np.array([lay['sockets'][i] for i in idx] + [lay['parts'][i] for i in idx])
+    c = P.mean(0)
+    Q = lv.vary(P, vs, mid, centre=c)
+    # each part straight behind its socket, 1 cm farther than nominal (not turned with the row): measured 28/11 (seed
+    # 400005, nominal layout, natural person) the offered fingers come 0.040 m from the gripper picking the part = the
+    # expert wait distance expert_keep_clear_m 0.04, zero margin; a turned row (x offset 2.5 cm) or a palm 1-3 mm nearer
+    # deadlocked 5/6 seeds (robot_holds_for_human at 0.030-0.031 m, person waits for the part)
+    gap = PART_Y - SOCKETS[1][1] + PART_GAP_EXTRA_M
+    # robot reach: the part is handed over (and the gripper retreats straight up to handover_z_m) over the palm 2 cm in front
+    # of the socket; seed 400000 (socket 0 at y -0.094, palm -0.125) stalled on that retreat (TCP 0.478 m from the base,
+    # station robot_reach_m 0.47). The whole cluster moves towards the robot until no socket is farther from the base than
+    # the farthest nominal one (0.414 m)
+    base = np.asarray(STATION['robot_base_xy'], float)
+    r_nom = max(float(np.linalg.norm(s - base)) for s in SOCKETS.values())
+    dy = max([0.] + [float(base[1] - np.sqrt(max(r_nom ** 2 - (q[0] - base[0]) ** 2, 0.)) - q[1]) for q in Q[:len(idx)]])
+    Q = Q + [0., dy]
+    lay.update(sockets={i: Q[k].tolist() for k, i in enumerate(idx)}, parts={i: [Q[k][0], Q[k][1] + gap] for k, i in enumerate(idx)},
+               prep=(lv.vary(np.array([PREP_XY]), vs, mid, centre=c)[0] + [0., dy]).tolist(), reach_dy=dy, vspec=vs)
+    scene['human']['stand_xy'] = [scene['human']['stand_xy'][0] + vs['stand'][0], scene['human']['stand_xy'][1] + vs['stand'][1]]
+    return lay
+
+
+def sockets_of(ep):
+    """{i: socket xy} of this episode (75/QĐ-DL variation v2), else SOCKETS."""
+    lay = getattr(ep, 'layout', None) or {}
+    if lay.get('vspec') is None:
+        return SOCKETS
+    return {int(i): np.asarray(s, float) for i, s in lay['sockets'].items()}
+
+
 def build(seed, variant='nominal'):
     scene, positions, xml = make(TASK)
     scene['human']['stand_xy'] = [.30, -.56]
+    lay = layout(seed, scene)
+    scene['layout'] = lay           # every Episode reads it from the scene (75/QĐ-DL)
+    sockets = {i: np.asarray(s, float) for i, s in lay['sockets'].items()} if lay['vspec'] is not None else SOCKETS
     import xml.etree.ElementTree as ET
     root = ET.fromstring(xml)
-    for i, s in SOCKETS.items():
-        positions[f'part{i}'] = (s[0], PART_Y, positions[f'part{i}'][2])
+    for i, s in sockets.items():
+        positions[f'part{i}'] = (s[0], PART_Y, positions[f'part{i}'][2]) if lay['vspec'] is None else \
+            (lay['parts'][i][0], lay['parts'][i][1], positions[f'part{i}'][2])
         # sockets are fixed to the table (55/QĐ-DL: the free disks sank and let the parts slide off)
         body = root.find(f"./worldbody/body[@name='socket{i}']")
         geom = body.find('geom'); color = geom.get('rgba')
@@ -46,15 +98,17 @@ def build(seed, variant='nominal'):
     # 57/QĐ-DL: tray, socket disks and collars form one fixed block centred on the socket row (the tray stayed at
     # y -0.12 when 55/QĐ-DL moved the sockets to y -0.06, so they sat on its edge)
     world = root.find('worldbody')
-    block = ET.SubElement(world, 'body', name='assembly_block', pos=f'{SOCKETS[1][0]} {SOCKETS[1][1]} 0')
+    block = ET.SubElement(world, 'body', name='assembly_block', pos=f'{sockets[1][0]} {sockets[1][1]} 0')
     tray_y = -.12
     for g in list(world.findall('geom')):
         name = g.get('name', '')
         if name.startswith(('decor_assembly_base_', 'decor_socket')):
             p = np.fromstring(g.get('pos'), sep=' ')
-            if name.startswith('decor_assembly_base_'):
+            if name.startswith('decor_assembly_base_'):     # base tray: centred on the middle socket
                 p[1] += SOCKETS[1][1] - tray_y
-            p[:2] -= SOCKETS[1]
+                p[:2] -= SOCKETS[1]
+            else:
+                p[:2] -= sockets[1]
             g.set('pos', ' '.join(f'{v:.5f}' for v in p))
             world.remove(g); block.append(g)
     for eq in list(root.find('equality') if root.find('equality') is not None else []):
@@ -63,7 +117,7 @@ def build(seed, variant='nominal'):
     xml = ET.tostring(root, encoding='unicode')
     rng = np.random.default_rng(seed)
     order = [int(i) for i in rng.permutation(3)]
-    info = {'order': order, 'variant': variant}
+    info = {'order': order, 'variant': variant, 'layout': lay}
     if variant != 'nominal':
         turn = int(rng.integers(0, 2))                       # the switch happens at turn 1 or 2 (seed)
         b = int(rng.choice([i for i in order[turn + 1:]]))
@@ -78,10 +132,17 @@ def human(ep, info):
     det = detector(ep)
     home = ep.human.hanging_palm(ep.human.active)
     cur = home
-    recv_at = lambda k: np.array([SOCKETS[k][0], SOCKETS[k][1] - .02, .62 + PALM_DZ])
+    if getattr(ep, 'vspec', None):                  # 75/QĐ-DL: start rest (the script used to move at t = 0)
+        yield from hold(home, DT, phase='idle')
+    sockets = sockets_of(ep)
+    vs = (info.get('layout') or {}).get('vspec'); placer = lv.Placer(vs) if vs else None
+    recv_at = lambda k: np.array([sockets[k][0], sockets[k][1] - .02, .62 + PALM_DZ])
     for turn, i in enumerate(info['order']):
-        s = SOCKETS[i]
+        s = sockets[i]
         recv = recv_at(i)
+        if placer is not None:            # 75/QĐ-DL: the palm is never offered at exactly the same point; never nearer the
+            d = placer.offset()[0]        # robot than nominal (fingers vs the picking gripper, see layout())
+            recv[:2] += [d[0], min(d[1], 0.)]
         if info.get('switch_turn') == turn:
             # change of mind: palm up at A first, hold h s, then move the open palm to B (= i)
             a = recv_at(info['A'])

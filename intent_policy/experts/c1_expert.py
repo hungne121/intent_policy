@@ -38,7 +38,7 @@ class Expert(BaseExpert):
                     if not started:
                         started = True; ep.event('forecast_follow_started')
                     xs = [ep.initial[n][0] for n in available]
-                    yield self.plan.follow_step(np.array([np.clip(f[0], min(xs), max(xs)), -.10, CRUISE_Z]), 'forecast_approach')
+                    yield self.plan.follow_step(np.array([np.clip(f[0], min(xs), max(xs)), self._row_y(), CRUISE_Z]), 'forecast_approach')
             else:
                 yield from ep.wait(lambda: bool(lifted()), 'wait_person')
             cup = min(lifted(), key=lambda n: np.linalg.norm(ep.wrist() - ep.pos('cloth' + n[-1])))
@@ -74,6 +74,13 @@ class Expert(BaseExpert):
             done.append(cup)
         yield from ep.goto(NEUTRAL, 'prepare')
         ep.phase = 'done'
+
+    def _row_y(self):
+        """y of this episode's tray row (75/QĐ-DL variation v2), else the nominal -0.10."""
+        lay = getattr(self.ep, 'layout', None) or {}
+        if lay.get('vspec') is None:
+            return -.10
+        return float(np.mean([t[1] for t in lay['trays'].values()]))
 
     def success(self):
         ep = self.ep

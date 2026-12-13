@@ -10,7 +10,7 @@ No expert phase, expert flag, plan, controller set-point or future trajectory is
 person for the expert (collection) and for every learned policy (intent_policy/envs/hrc_env.py).
 
 Parameters: configs/hrc/events.yaml, each with its source (a measurement of the expert at the moment the old flag was
-raised, outputs/diag/event_detector_1118, or an unchanged scenario constant). Ground-truth annotations used only for
+raised, outputs/_archive/diag/event_detector_1118, or an unchanged scenario constant). Ground-truth annotations used only for
 scoring (success / grade) are NOT here: they stay in the experts' `success()` / scenario `check()` and the evaluator
 (hrc_env `_expert_success`, named *_evaluator_only), never read by the human.
 
@@ -93,6 +93,11 @@ class EventDetector:
             self._rest[part] = self._rest.get(part, 0) + 1 if self._c4_resting(part) else 0
 
     # ------------------------------------------------------------------ current robot / object state
+    def _lay(self):
+        """28/11: this episode's variation-v2 layout dict (scenario build), else None (nominal constants)."""
+        lay = getattr(self.ep, 'layout', None)
+        return lay if isinstance(lay, dict) and lay.get('vspec') is not None else None
+
     def tcp(self):
         return self.ep.tcp()
 
@@ -155,12 +160,22 @@ class EventDetector:
         if self.holding() is not None:
             return False
         tcp = self.tcp()
+        # 21/QĐ-KT (05/12/2026, user: the person continues once the robot is in the preparation zone as a person sees it):
+        # xy_rule 'under_open_hand' = the cup centre lies under the open hand (|TCP - cup| <= opening / 2) and it is the
+        # cup nearest to the TCP; 'aligned' = the 12/QĐ-KT rule (the cup fits between the fingers for a vertical descent)
+        under_hand = p.get('xy_rule', 'aligned') == 'under_open_hand'
+        nearest = min(CUPS, key=lambda c: np.linalg.norm(tcp[:2] - ep.pos(c)[:2])) if under_hand else None
         for c in CUPS:
-            tol = (opening - 2 * self.footprint(c)) / 2
+            if under_hand and c != nearest:
+                continue
+            tol = opening / 2 if under_hand else (opening - 2 * self.footprint(c)) / 2
+            if under_hand and opening <= 2 * self.footprint(c):        # the open hand must still be wider than the cup
+                continue
             if tol <= 0 or self.tcp_speed() > np.sqrt(2 * p['decel_m_s2'] * tol):
                 continue
             pc = ep.pos(c)
-            on_plate = np.all(np.abs(pc[:2] - PLATE_XY) <= PLATE_HALF)
+            plate_xy = np.asarray((getattr(ep, 'layout', None) or {}).get('plate', PLATE_XY), float)   # 75/QĐ-DL
+            on_plate = np.all(np.abs(pc[:2] - plate_xy) <= PLATE_HALF)
             if (on_plate and np.linalg.norm(tcp[:2] - pc[:2]) <= tol
                     and pc[2] + p['grasp_dz_m'] <= tcp[2] < p['rest_z_m']):
                 return True
@@ -176,8 +191,8 @@ class EventDetector:
                 and tcp[2] > p['tcp_z_min_m'])
 
     def i3_robot_at_neutral(self):
-        from intent_policy.scenarios.i3 import MIDPOINT
-        return float(np.linalg.norm(self.tcp() - MIDPOINT)) < self.p['robot_at_neutral']['tcp_dist_m']
+        from intent_policy.scenarios.i3 import midpoint          # 28/11: the varied neutral point (variation v2)
+        return float(np.linalg.norm(self.tcp() - midpoint(self.ep))) < self.p['robot_at_neutral']['tcp_dist_m']
 
     def i3_robot_heads_to(self, cake_xy, d0):
         """The empty gripper is visibly heading for the pointed cake (closer than at the start of the point)."""
@@ -214,7 +229,7 @@ class EventDetector:
         from intent_policy.scenarios.c2 import SPOTS
         from intent_policy.shared.episode import dirt_geoms
         m = self.ep.m
-        spots = [(o, np.asarray(s)) for o, ss in SPOTS.items() for s in ss]
+        spots = [(o, np.asarray(s)) for o, ss in ((self._lay() or {}).get('spots') or SPOTS).items() for s in ss]
         for g in dirt_geoms(m):
             if m.geom_rgba[g, 3] <= 0:
                 continue
@@ -341,6 +356,8 @@ class MetricTracker:
         self.info = None                       # evaluator-only plan (task_active event, or set by hrc_env)
         self.steps_done = {}                   # step name -> first t its completion predicate held
         self.rounds = {}                       # round index -> first t of each event
+        self.h_finish = {}                     # 22/QĐ-KT: round index -> first t the person finished its part (all rounds)
+        self._appr, self._appr_t0 = 0, None    # 24/QĐ-KT bản 2: consecutive approach ticks of the current round
         self.prev_tcp = None
         self.frame = None                      # the person's last applied frame (visible hand shape / pointing)
         self.error = None
@@ -387,13 +404,13 @@ class MetricTracker:
                            and held() != k for k in CUPS)                  # i1_expert.cups_on constants
             return [(f'cup_on_coaster{2 - r}', (lambda co: lambda: on(co))(f'coaster{2 - r}')) for r in range(3)], True
         if t == 'I2':
-            from intent_policy.scenarios.i2 import PLATES
-            pl = PLATES[info['plate']]
+            from intent_policy.scenarios.i2 import plates           # 28/11: varied plates (variation v2)
+            pl = plates(self.ep)[info['plate']]
             return [('cake_on_plate', lambda: bool(np.all(np.abs(pos('cake')[:2] - pl[:2]) < [.035, .03])) and held() is None
                      and .63 < pos('cake')[2] < .71)], True                # i2_expert.success constants
         if t == 'I3':
-            from intent_policy.scenarios.i3 import PLATE_XY, RECEIVE_TOL
-            tg = info.get('B') or info['A']
+            from intent_policy.scenarios.i3 import receive_xy, RECEIVE_TOL
+            tg = info.get('B') or info['A']; PLATE_XY = receive_xy(self.ep)[:2]     # 28/11: varied receive tray
             return [('cake_in_receive_tray', lambda: bool(np.all(np.abs(pos(tg)[:2] - PLATE_XY) < RECEIVE_TOL)) and .63 < pos(tg)[2] < .66
                      and held() is None)], True                            # scenarios/i3.check constants
         if t == 'C1':
@@ -413,10 +430,10 @@ class MetricTracker:
             from intent_policy.scenarios.c3 import TRAY_XY
             from intent_policy.shared.episode import marks_left
             return [('marks_clean', lambda: marks_left(ep) == 0),
-                    ('tray_back', lambda: np.linalg.norm(pos('tray')[:2] - TRAY_XY) < .03 and abs(pos('tray')[2] - ep.initial['tray'][2]) < .01
+                    ('tray_back', lambda: np.linalg.norm(pos('tray')[:2] - (np.asarray(self.det._lay()['tray'])[:2] if self.det._lay() else TRAY_XY)) < .03 and abs(pos('tray')[2] - ep.initial['tray'][2]) < .01
                      and held() is None)], True                            # c3_expert.success constants
         if t == 'C4':
-            from intent_policy.scenarios.c4 import SOCKETS
+            from intent_policy.scenarios.c4 import sockets_of; SOCKETS = sockets_of(ep)   # 28/11 variation v2
             mk = lambda i: (lambda: np.linalg.norm(pos(f'part{i}')[:2] - SOCKETS[i]) < .03 and pos(f'part{i}')[2] < .67
                             and held() != f'part{i}')                      # c4_expert.success constants
             return [(f'part{i}_installed', mk(i)) for i in info['order']], True
@@ -429,8 +446,8 @@ class MetricTracker:
             from intent_policy.scenarios.w2 import sorted_block
             return [(f'block{i}_sorted', (lambda i: lambda: sorted_block(ep, i))(i)) for i in range(6)], False
         if t == 'W3':
-            from intent_policy.scenarios.w3 import packed
-            return [(f'item{i}_packed', (lambda i: lambda: packed(ep, i))(i)) for i in range(6)], False
+            from intent_policy.scenarios.w3 import packed_released      # 27/QĐ-KT #18: only items held by nobody count
+            return [(f'item{i}_packed', (lambda i: lambda: packed_released(ep, i))(i)) for i in range(6)], False
         return [], False
 
     # ------------------------------------------------------------------ per-round readiness / cue / response
@@ -478,10 +495,10 @@ class MetricTracker:
             o = info['order'][r - 1]
             lifted = lambda: pos(o)[2] > ep.initial[o][2] + .07                 # c2_expert lifted()
             from intent_policy.scenarios.c2 import SPOTS, SHELF_FLOOR
-            spot = np.r_[SPOTS[o][0], SHELF_FLOOR]
+            lay = self.det._lay(); spot = np.r_[(lay['spots'] if lay else SPOTS)[o][0], SHELF_FLOOR]   # 28/11 variation v2
             return never, lifted, never, lifted, lambda: spot if held() == 'cloth' else None
         if t == 'C4':
-            from intent_policy.scenarios.c4 import SOCKETS
+            from intent_policy.scenarios.c4 import sockets_of; SOCKETS = sockets_of(ep)   # 28/11 variation v2
             i = info['order'][r]
             offer = lambda: (ep.pose is not None and still()
                              and np.linalg.norm(np.asarray(ep.pose['palm'])[:2] - [SOCKETS[i][0], SOCKETS[i][1] - .02]) <= m['c4_palm_receive_xy_m'])
@@ -489,13 +506,43 @@ class MetricTracker:
             return (lambda: held() == f'part{i}'), offer, never, offer, tgt
         return None
 
+    def person_finished(self, r):
+        """22/QĐ-KT: predicate 'the person has finished its own part of round r', or None (W tasks, C3 / C4 handled in
+        record()). I1 coaster placed (off the stack and released); I2 / I3 pointing complete with the hand still; C1 the
+        cloth released at the cup's spot; C2 round 0 the brush offered (held, lifted off the stand, hand still), rounds 1-2
+        the object lifted; C4 the palm offered at the receive point."""
+        ep, t, info, m = self.ep, self.ep.task, self.plan(), self.p
+        pos = ep.pos
+        still = lambda: ep.hand_speed <= m['hand_still_max_m_s']
+        if t in ('I1', 'I2', 'I3', 'C4') or (t == 'C2' and 1 <= r <= 2):
+            ev = self.round_events(r)
+            return None if ev is None else ev[1]
+        if t == 'C1':
+            sd = info['order'][r] if r < len(info['order']) else None
+            if sd is None:
+                return None
+            return lambda: (('cloth' + sd) not in ep.held_by_human
+                            and np.linalg.norm(pos('cloth' + sd)[:2] - ep.initial['cup' + sd][:2]) < .035)
+        if t == 'C2' and r == 0:
+            return lambda: 'cloth' in ep.held_by_human and still() and pos('cloth')[2] > ep.initial['cloth'][2] + .03
+        return None
+
     def update(self):
         ep = self.ep
         t = round(ep.t, 3)
-        steps, _ = self.steps()
-        for name, pred in steps:
+        steps, ordered = self.steps()
+        gate = ordered and CFG['metric'].get('ordered_steps_need_predecessors', False)   # KT-27 #7 (metric-events-1.3)
+        for k, (name, pred) in enumerate(steps):
+            if gate and any(n not in self.steps_done for n, _ in steps[:k]):
+                continue
             if name not in self.steps_done and pred():
                 self.steps_done[name] = t
+        if CFG['metric'].get('tsync_rule') == 'finish':          # 22/QĐ-KT: person milestones of every round
+            for k in range(len(steps)):
+                if k not in self.h_finish:
+                    f = self.person_finished(k)
+                    if f is not None and f():
+                        self.h_finish[k] = t
         r = next((k for k, (n, _) in enumerate(steps) if n not in self.steps_done), None)   # current round
         if r is not None:
             ev = self.round_events(r)
@@ -507,7 +554,18 @@ class MetricTracker:
                     if rec[k] is None and f():
                         rec[k] = t
                 moving = self._approach(tg)
-                if rec['onset'] is None and moving:
+                if CFG['metric'].get('onset_rule') == 'sustained':
+                    # 24/QĐ-KT bản 2: the useful action starts at the first tick of >= onset_min_ticks consecutive approach
+                    # ticks towards the round's target, not before the round starts (round 0: the person's intended start;
+                    # later rounds: the previous sub-goal done), so the robot's opening moves are not 'anticipation'
+                    r0 = (float(ep.vspec.get('start_rest_s', 0.)) if getattr(ep, 'vspec', None) else 0.) if r == 0 else \
+                         self.steps_done.get(steps[r - 1][0], 0.)
+                    self._appr = (self._appr + 1) if (moving and t >= r0) else 0
+                    if self._appr == 1:
+                        self._appr_t0 = t
+                    if rec['onset'] is None and self._appr >= int(CFG['metric']['onset_min_ticks']):
+                        rec['onset'] = self._appr_t0
+                elif rec['onset'] is None and moving:
                     rec['onset'] = t                  # anticipation: useful motion in the round, before or after the cue
                 if rec['trigger'] is not None and rec['response'] is None and moving:
                     rec['response'] = t
@@ -521,10 +579,58 @@ class MetricTracker:
         names = [s for s, _ in steps]
         n = max(self.rounds) + 1 if self.rounds else 0
         g = lambda r, k: self.rounds.get(r, {}).get(k)
-        rounds = [{'round_id': r, 'step': names[r] if r < len(names) else None, 't_R_ready': g(r, 'R_ready'),
-                   't_H_ready': g(r, 'H_ready'), 't_cue_onset': g(r, 'cue_onset'), 't_trigger': g(r, 'trigger'),
-                   't_response': g(r, 'response'), 'response_missing': g(r, 'trigger') is not None and g(r, 'response') is None}
+        mc = CFG['metric']
+        done_t = dict(self.steps_done)
+        def r_ready(r):
+            if mc.get('tsync_rule') != 'finish':
+                return g(r, 'R_ready')
+            if ep.task.startswith('W'):
+                return None
+            if ep.task == 'C3':                                  # tray_back is already true at t 0: use the task completion
+                return (t_success if success else None) if r == 0 else None
+            if ep.task == 'C2' and r >= 3:                       # objects_back / brush_on_stand are true at t 0: no round
+                return None
+            if ep.task == 'C4':                                  # the robot finished: the part lies on the palm
+                sock = (self.plan().get('order') or [None] * (r + 1))[r] if r < len(self.plan().get('order') or []) else None
+                return next((e['t'] for e in ep.events if e.get('event') == 'human_cue' and e.get('cue') == 'part_on_palm'
+                             and e.get('socket') == sock), None)
+            return done_t.get(names[r]) if r < len(names) else None
+        def h_ready(r):
+            if mc.get('tsync_rule') != 'finish':
+                return g(r, 'H_ready')
+            if ep.task.startswith('W'):
+                return None
+            if ep.task == 'C3':
+                return done_t.get('marks_clean') if r == 0 else None
+            if ep.task == 'C2' and r >= 3:
+                return None
+            return self.h_finish.get(r)
+        def response(r):                                         # 24/QĐ-KT: a robot already moving usefully at the cue has responded
+            tr, rs, on = g(r, 'trigger'), g(r, 'response'), g(r, 'onset')
+            if mc.get('rsp_rule') == 'anticipation_zero' and tr is not None and on is not None and on <= tr:
+                return tr
+            if mc.get('rsp_rule') == 'signed' and on is not None:   # 24/QĐ-KT bản 2: start of the useful action, signed
+                return on                                        # (< trigger: the robot anticipated; Hoffman 2019, MAD-TN)
+            return rs
+        n_fin = {'C2': 3, 'C3': 1}.get(ep.task, len(names))
+        n = max(n, n_fin if mc.get('tsync_rule') == 'finish' and not ep.task.startswith('W') else 0)
+        rounds = [{'round_id': r, 'step': names[r] if r < len(names) else None, 't_R_ready': r_ready(r),
+                   't_H_ready': h_ready(r), 't_cue_onset': g(r, 'cue_onset'), 't_trigger': g(r, 'trigger'),
+                   't_response': response(r), 'response_missing': g(r, 'trigger') is not None and response(r) is None}
                   for r in range(n)]
+        t_start = 0.0
+        if mc.get('ct_start_rule') == 'person_intended' and getattr(ep, 'vspec', None):
+            # 23/QĐ-KT bản 2: the task starts when the person INTENDS to start (end of its scripted rest), so a robot that
+            # makes the person wait before the first move is charged for it
+            t_start = float(ep.vspec.get('start_rest_s', 0.0))
+        elif mc.get('ct_start_rule') in ('person_onset', 'person_intended'):            # 23/QĐ-KT: the task starts when the person starts moving
+            tr_ = ep.trace
+            for i in range(4, len(tr_)):
+                if 'wrist' not in tr_[i] or 'wrist' not in tr_[i - 1]:
+                    continue
+                w0, w1 = np.asarray(tr_[i - 1]['wrist'], float), np.asarray(tr_[i]['wrist'], float)
+                if np.linalg.norm(w1 - w0) / max(tr_[i]['t'] - tr_[i - 1]['t'], 1e-6) > mc['hand_still_max_m_s']:
+                    t_start = float(tr_[i - 1]['t']); break
         # anticipation (11/QĐ-KT C4, separate from Rsp): useful-action onset = first useful motion towards the round's
         # target in the round (may precede the cue); AM = t_trigger - t_useful_onset (> 0: the robot moved before the cue)
         antic = [{'round_id': r, 't_useful_onset': g(r, 'onset'), 't_trigger': g(r, 'trigger'),
@@ -533,9 +639,15 @@ class MetricTracker:
         preds = {nm: (names[:k] if ordered else []) for k, nm in enumerate(names)}   # dependency graph (11/QĐ-KT C3)
         fault = (summary or {}).get('fault') or {}
         t_dis = fault.get('fault_start') if fault.get('fault_applied') else None
+        dis_kind = 'forecast_fault' if t_dis is not None else None
         ch = next((e['t'] for e in ep.events if e.get('event') == 'human_intention_change'), None)
         if ch is not None:
+            dis_kind = 'intention_change' if t_dis is None or ch < t_dis else dis_kind
             t_dis = ch if t_dis is None else min(t_dis, ch)
+        pert = next((e for e in ep.events if e.get('event') == 'disruption'), None)   # 25/QĐ-KT: N7 physical perturbation
+        if pert is not None:
+            dis_kind = pert.get('kind') if t_dis is None or pert['t'] < t_dis else dis_kind
+            t_dis = pert['t'] if t_dis is None else min(t_dis, pert['t'])
         disrupted = t_dis is not None
         classes = (summary or {}).get('contact_classes') or {}
         contact = any(v.get('category') == 'invalid_contact' for v in classes.values())
@@ -543,13 +655,14 @@ class MetricTracker:
         done = sorted(self.steps_done.items(), key=lambda kv: kv[1])
         saf = self.safety.summary(classes)
         return {'detector_version': DETECTOR_VERSION, 'schema_version': METRIC_SCHEMA_VERSION,
-                't_start': 0.0, 't_success': t_success if success else None, 'success': bool(success),
+                't_start': t_start, 't_success': t_success if success else None, 'success': bool(success),
                 'rounds': rounds, 'anticipation': antic,
                 't_R_ready': [x['t_R_ready'] for x in rounds], 't_H_ready': [x['t_H_ready'] for x in rounds],
                 't_trigger': [x['t_trigger'] for x in rounds], 't_response': [x['t_response'] for x in rounds],
                 'steps_required': names, 'step_predecessors': preds, 'steps_ordered': ordered,
                 'steps_done': [[k, v] for k, v in done],
-                'disrupted': disrupted, 't_disruption': t_dis,
+                'disrupted': disrupted, 't_disruption': t_dis, 'disruption_kind': dis_kind,
+                'rsp_rule': mc.get('rsp_rule'), 'ct_start_rule': mc.get('ct_start_rule'), 'tsync_rule': mc.get('tsync_rule'),
                 't_recovery': next((v for _, v in done if disrupted and v >= t_dis), None),
                 'recovered': bool(disrupted and success and not contact),
                 'human_robot_contact': contact,
@@ -606,6 +719,7 @@ class SafetyAudit:
         self.phase_ticks, self.exemptions = 0, {}
         self._ft = np.zeros(6)
         self._geoms = None
+        self._prev_palm = None
         self.phase_now, self.phase_at = None, {}
         self.check = {'invalid_mujoco_pairs': 0, 'verified_by_vertices': 0, 'unverifiable': 0,
                       'lower_bound_below_threshold_but_verified_clear': 0, 'lower_bound_below_threshold': 0}
@@ -670,6 +784,15 @@ class SafetyAudit:
             c = d.contact[i]
             touching.add((int(c.geom1), int(c.geom2))); touching.add((int(c.geom2), int(c.geom1)))
         vr = self.det.tcp_speed(); vh = float(ep.hand_speed)
+        if self.p.get('ssm_speeds') == 'directed' and ep.pose is not None:
+            # 24/QĐ-KT: speeds TOWARDS each other along the TCP -> active palm line (ISO/TS 15066 SSM uses the speeds
+            # in the direction of the other party; moving apart or sideways does not shrink the separation)
+            palm = np.asarray(ep.pose['palm'], float); tcp = ep.tcp(); u = palm - tcp
+            u = u / max(float(np.linalg.norm(u)), 1e-9)
+            vr = max(0., float(self.det.tcp_velocity() @ u))
+            vhv = np.zeros(3) if self._prev_palm is None else (palm - self._prev_palm) / 0.05
+            vh = max(0., float(vhv @ (-u)))
+            self._prev_palm = palm
         sp = vh * (self.tr + vr / self.a) + vr * self.tr + vr * vr / (2 * self.a)
         dmax = float(self.p['distmax_m'])
         best = {'non': [np.inf, np.inf, None, True], 'ex': [np.inf, np.inf, None, True], 'all': [np.inf, np.inf, None, True]}

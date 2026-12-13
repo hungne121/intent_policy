@@ -12,7 +12,7 @@ grasped one to its spot, then follow the new confirmed ray.
 import numpy as np
 
 from intent_policy.experts.base_expert import BaseExpert
-from intent_policy.scenarios.i3 import CAKES, PLATE_XY, MIDPOINT, SWITCH_WITHDRAW_M
+from intent_policy.scenarios.i3 import CAKES, SWITCH_WITHDRAW_M, receive_xy, midpoint
 from intent_policy.shared.sim_env import DT, GRIP_OPEN, GRIP_CLOSED
 from intent_policy.shared.forecast_planner import TARGET_RADIUS
 from intent_policy.shared.episode import select_pointed
@@ -29,6 +29,14 @@ class Expert(BaseExpert):
     inject_hold_ticks = 0
     inject_open_ticks = 15   # configs/hrc/i3_corrective.yaml open_ticks
     safe_switch_lift = False  # 30/QĐ-HL pilot: lift straight up before moving sideways after an unattached re-selection
+
+    @property
+    def PLATE_XY(self):
+        return receive_xy(self.ep)             # this episode's receive tray (75/QĐ-DL variation v2 layout), else nominal
+
+    @property
+    def MIDPOINT(self):
+        return midpoint(self.ep)               # this episode's neutral point between the cake trays, else nominal
 
     def set_phase(self, phase, **kw):
         if phase == 'close':
@@ -51,9 +59,9 @@ class Expert(BaseExpert):
     def targets(self, current):
         xy = current[self.selected][:2]; src = self.source_pos[:2]
         return {'approach': ([*xy, .78], GRIP_OPEN), 'descend': ([*xy, .667], GRIP_OPEN), 'close': ([*xy, .667], GRIP_CLOSED),
-                'lift': ([*xy, .78], GRIP_CLOSED), 'move_plate': ([*PLATE_XY, .78], GRIP_CLOSED),
-                'lower_plate': ([*PLATE_XY, .668], GRIP_CLOSED), 'open': ([*PLATE_XY, .668], GRIP_OPEN),
-                'retreat': ([*PLATE_XY, .78], GRIP_OPEN), 'return_above': ([*src, .78], GRIP_CLOSED),
+                'lift': ([*xy, .78], GRIP_CLOSED), 'move_plate': ([*self.PLATE_XY, .78], GRIP_CLOSED),
+                'lower_plate': ([*self.PLATE_XY, .668], GRIP_CLOSED), 'open': ([*self.PLATE_XY, .668], GRIP_OPEN),
+                'retreat': ([*self.PLATE_XY, .78], GRIP_OPEN), 'return_above': ([*src, .78], GRIP_CLOSED),
                 'return_lower': ([*src, .667], GRIP_CLOSED), 'return_open': ([*src, .667], GRIP_OPEN),
                 'return_retreat': ([*src, .78], GRIP_OPEN)}
 
@@ -68,7 +76,7 @@ class Expert(BaseExpert):
         while self.phase != 'done':
             current = {k: ep.pos(k) for k in CAKES}
             wrist = ep.wrist()
-            if not at_midpoint and np.linalg.norm(ep.tcp() - MIDPOINT) < .025:
+            if not at_midpoint and np.linalg.norm(ep.tcp() - self.MIDPOINT) < .025:
                 at_midpoint = True
             # ---- FOLLOW reading: continuous reversible prep towards the projected 1 s end point
             if self.forecast_mode and self.phase == 'observe' and at_midpoint:
@@ -211,7 +219,7 @@ class Expert(BaseExpert):
                 cmd = ep.command_to(np.r_[current[self.selected][:2], .91], 'wait_hand_clear', GRIP_OPEN)
             elif self.phase == 'observe':
                 follow = self.forecast_mode and prep_goal is not None
-                cmd = ep.command_to(prep_goal if follow else MIDPOINT, 'observe', GRIP_OPEN, following=follow)
+                cmd = ep.command_to(prep_goal if follow else self.MIDPOINT, 'observe', GRIP_OPEN, following=follow)
             elif self.phase == 'settle':
                 cmd = ep.hold()
                 dof = int(ep.m.joint(self.selected + '_free').dofadr[0]); vel = ep.d.qvel[dof:dof + 6]

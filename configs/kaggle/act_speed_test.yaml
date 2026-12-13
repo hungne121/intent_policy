@@ -1,0 +1,24 @@
+# QD-VH-11 (27/11/2026): one Kaggle T4 speed / memory probe of ACT training. Measurement only, no result model.
+# Read by tools/kaggle/pack_code.sh (kernel + code dataset ids) and tools/kaggle/act_speed_test.py (the run).
+kaggle:
+  user: ddhung884
+  code_dataset: intent-policy-code          # private Kaggle dataset holding the packed code (no data, no tokens)
+  kernel: intent-act-speed-test             # private script kernel, GPU + internet on
+  hf_secret: HF_token                       # Kaggle Secret name (read-only HF token, set by the user in the Kaggle UI)
+env:
+  python: "3.12"                            # same as the laptop env ur_bullet312 / the pod recipe
+  torch_backend: cu128                      # T4 = sm_75; pod recipe default
+  requirements: workstation/env/ur_bullet312.txt
+  lerobot: "lerobot @ git+https://github.com/huggingface/lerobot.git@64b23178d5348609c266250d3e1f511eba4c33ff"
+  mujoco: mujoco==3.3.7
+  torchcodec: torchcodec==0.11.1
+data:
+  hf_repo: Hungdd88/hrc-collect-20261118
+  train_set: train_sets/train_set_w2fixed   # the built hrc-ds-0.5 set M* / F were trained on (4.95 GB)
+  kaggle_dataset: hrc-train-set-w2fixed     # 28/11: same set uploaded as a private Kaggle dataset (Kaggle Secrets UI unusable); set = no HF token needed
+train:
+  policy_config: configs/policy/ia_act_dl.yaml
+  steps: 1000
+  batch_size: 32                            # = configs/policy/train_m0m1.yaml
+  num_workers: auto                         # auto = the kernel's CPU count
+  device: cuda

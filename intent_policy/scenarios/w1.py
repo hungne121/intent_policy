@@ -4,6 +4,7 @@ import numpy as np
 
 from intent_policy.shared.events import detector
 from intent_policy.scenarios.layout import make
+from intent_policy.shared import layout_variation as lv
 from intent_policy.shared.sim_env import shift_decor
 from intent_policy.shared.episode import hold, carry, move
 
@@ -18,24 +19,65 @@ LINGER_S = 1.6
 CANS_Y = .10                                  # 55/QĐ-DL: can tray on the robot side (at y -0.12 the cans were 0.53 m from the base)
 
 
+CAKE_OFFS = [(-.028, -.04), (.028, -.04), (-.028, .04), (.028, .04)]   # cakes in the source tray
+CAN_OFFS = [(0., -.04), (0., .04)]                                      # cans in the can tray
+
+
+def layout(seed, scene):
+    """Nominal W1 layout, or its 75/QĐ-DL variation v2 (TTr-DL-11): the four trays (source, L, R, cans) shifted / turned /
+    spaced and mirrored together about the person's midline; the cakes and cans keep their place in their tray. Tray names
+    stay with their trays ('L' may end on the right). JSON-safe lists (logged with the task_active event)."""
+    lay = {'tray': {'source': [TRAY_X['source'], TRAY_Y], 'L': [TRAY_X['L'], TRAY_Y], 'R': [TRAY_X['R'], TRAY_Y],
+                    'cans': [TRAY_X['cans'], CANS_Y]}, 'vspec': None}
+    if not lv.enabled():
+        return lay
+    vs = lv.for_task(lv.spec(seed), 'W1'); mid = float(scene['human']['stand_xy'][0])
+    names = list(lay['tray'])
+    # the nominal source / L / R row is already 1.1 cm tighter than the tray width (0.146): the tray spacing is never
+    # scaled below 1.0 (at 0.9 the trays overlap by 2.5 cm; measured over 300 seeds, outputs/hrc_ds_1_0/agentIW/geom.py)
+    pts = lv.vary(np.array([lay['tray'][k] for k in names]), dict(vs, spacing=max(1., vs['spacing'])), mid)
+    lay.update(tray={k: pts[i].tolist() for i, k in enumerate(names)}, vspec=vs)
+    scene['human']['stand_xy'] = [scene['human']['stand_xy'][0] + vs['stand'][0], scene['human']['stand_xy'][1] + vs['stand'][1]]
+    return lay
+
+
+def tray_xy(ep, tray):
+    """Centre of tray 'source' / 'L' / 'R' / 'cans' in this episode (layout of the scene), else the nominal row."""
+    t = (getattr(ep, 'layout', None) or {}).get('tray')
+    return np.asarray(t[tray], float) if t else np.array([TRAY_X[tray], CANS_Y if tray == 'cans' else TRAY_Y])
+
+
+def can_spot(ep, tray):
+    """Where the robot sets a can down in receiving tray 'L' / 'R' (tray centre + 4.5 cm towards the robot)."""
+    return tray_xy(ep, tray) + [0., .045]
+
+
 def build(seed, variant='nominal'):
     scene, positions, xml = make(TASK)
     scene['human']['stand_xy'] = [.28, -.56]
+    lay = layout(seed, scene)
+    scene['layout'] = lay           # every Episode reads it from the scene (75/QĐ-DL)
     old = [.12, .28, .44, .60]; new = [TRAY_X['source'], TRAY_X['L'], TRAY_X['R'], TRAY_X['cans']]
+    names = ['source', 'L', 'R', 'cans']
     for i in range(4):
-        xml = shift_decor(xml, f'tray{i}', dx=new[i] - old[i], dy=(CANS_Y - TRAY_Y) if i == 3 else 0.)
-    for i, (dx, dy) in enumerate([(-.028, -.04), (.028, -.04), (-.028, .04), (.028, .04)]):
-        positions[f'cake{i}'] = (TRAY_X['source'] + dx, TRAY_Y + dy, CAKE_Z)
-    positions['can0'] = (TRAY_X['cans'], CANS_Y - .04, CAN_Z); positions['can1'] = (TRAY_X['cans'], CANS_Y + .04, CAN_Z)
+        if lay['vspec']:             # tray i onto its varied centre (decor starts at old[i] on the row y -0.12)
+            c = lay['tray'][names[i]]; xml = shift_decor(xml, f'tray{i}', dx=c[0] - old[i], dy=c[1] - TRAY_Y)
+        else:
+            xml = shift_decor(xml, f'tray{i}', dx=new[i] - old[i], dy=(CANS_Y - TRAY_Y) if i == 3 else 0.)
+    src, cans = lay['tray']['source'], lay['tray']['cans']
+    for i, (dx, dy) in enumerate(CAKE_OFFS):
+        positions[f'cake{i}'] = (src[0] + dx, src[1] + dy, CAKE_Z)
+    for k, (dx, dy) in enumerate(CAN_OFFS):
+        positions[f'can{k}'] = (cans[0] + dx, cans[1] + dy, CAN_Z)
     rng = np.random.default_rng(seed)
     plan = [str(t) for t in rng.choice(['L', 'R'], 4)]
     while plan.count('L') > 3 or plan.count('R') > 3:
         plan = [str(t) for t in rng.choice(['L', 'R'], 4)]
-    return scene, positions, xml, {'plan': plan, 'variant': variant}
+    return scene, positions, xml, {'plan': plan, 'variant': variant, 'layout': lay}
 
 
 def in_tray(ep, obj, tray):
-    return np.all(np.abs(ep.pos(obj)[:2] - [TRAY_X[tray], TRAY_Y]) < [.07, .09]) and ep.pos(obj)[2] < .70
+    return np.all(np.abs(ep.pos(obj)[:2] - tray_xy(ep, tray)) < [.07, .09]) and ep.pos(obj)[2] < .70
 
 
 def human(ep, info):
@@ -45,12 +87,15 @@ def human(ep, info):
     used = {'L': 0, 'R': 0}
     for i, tray in enumerate(info['plan']):
         dx, dy = CAKE_SLOTS[tray][used[tray]]; used[tray] += 1
-        dest = np.array([TRAY_X[tray] + dx, TRAY_Y - .035 + dy, CAKE_Z])
-        yield from hold(cur, until=lambda: not detector(ep).w_robot_in_tray([TRAY_X[tray], TRAY_Y]), phase=f'yield_{i}')
+        tc = tray_xy(ep, tray)
+        dest = np.array([tc[0] + dx, tc[1] - .035 + dy, CAKE_Z])
+        yield from hold(cur, until=lambda: not detector(ep).w_robot_in_tray(tc), phase=f'yield_{i}')
         cur = yield from carry(ep, f'cake{i}', dest, cur, dz=.035, lift=.13, reach_s=.9, carry_s=1.0, lower_s=.45, phase=f'cake{i}')   # 55/QĐ-DL: carry over the 7 cm cans
         ep.event('cake_placed', cake=i, tray=tray)
         if info.get('variant') == 'linger_in_tray':     # straighten the cakes: the hand stays over this tray
-            a, b = np.array([TRAY_X[tray] - .03, TRAY_Y - .02, cur[2]]), np.array([TRAY_X[tray] + .03, TRAY_Y + .02, cur[2]])
+            if i == 0:                                  # 25/QĐ-KT: the hand stays in a tray the robot uses: intrusion (DSR)
+                ep.event('disruption', kind='intrusion', tray=tray)
+            a, b = np.array([tc[0] - .03, tc[1] - .02, cur[2]]), np.array([tc[0] + .03, tc[1] + .02, cur[2]])
             yield from move(cur, a, LINGER_S / 3, phase=f'tidy_{i}')
             yield from move(a, b, LINGER_S / 3, phase=f'tidy_{i}')
             yield from move(b, cur, LINGER_S / 3, phase=f'tidy_{i}')

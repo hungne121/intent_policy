@@ -142,7 +142,7 @@ def grip_robot(ep, part):
 @pytest.mark.parametrize('dxy', [(0., .02), (.01, 0.)], ids=['offset_fingers_slides', 'offset_side_slides'])
 def test_released_offset_slides_off(predictor, dxy):
     """Released inside the palm-support footprint but where the hand does not carry it (measured 19/11,
-    outputs/diag/c4_detector12_1119/probe_offsets.log: it slides off within 3-5 ticks): never at rest -> no cue, the part
+    outputs/_archive/diag/c4_detector12_1119/probe_offsets.log: it slides off within 3-5 ticks): never at rest -> no cue, the part
     ends below the palm."""
     ep, human, info, i = start(predictor)
     part = f'part{i}'

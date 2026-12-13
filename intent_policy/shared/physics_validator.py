@@ -382,6 +382,22 @@ class PhysicsValidator:
             r['max_depth_m'] = round(r['max_depth_m'], 5); r['max_force_n'] = round(r['max_force_n'], 2)
         return out
 
+    def reset_for_takeover(self):
+        """Clear accumulated pre-takeover physics/contact stats for DAgger takeover recording
+        so Grade A grades strictly the recorded expert recovery segment (preserving self.context indexing)."""
+        self.samples.clear()
+        self.contact_measurements.clear()
+        self.violations.clear()
+        self.self_hits.clear()
+        self.visual_overlap_warnings.clear()
+        self.human_contacts.clear()
+        self.closest_human_m = np.inf
+        self.robot = {
+            'joint_limit_hits': 0, 'max_joint_speed_ratio': 0., 'max_joint_accel_rad_s2': 0.,
+            'force_saturation_ticks': 0, 'grasp_drops': 0, 'max_ik_error_m': 0.,
+        }
+        self._prev_qvel = None
+
     # ---------------------------------------------------------------- summary
     def summary(self):
         r = self.robot

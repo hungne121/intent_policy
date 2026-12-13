@@ -1,0 +1,67 @@
+# 28/QĐ-KT sửa đổi 6 (13/12/2026): from-scratch ablation arm 'full' = ia_act_dg_active except: non_decision_forecast_drop 0.5, decision_forecast_drop 0.0, idle_sample_weight 0.25. = IA-ACT full (DG + AM).
+# ia_act_dg_active (01/12/2026): IA-ACT with Decision-Gated Forecast Dropout (p=0.5 on non-decision frames, 0 on
+# decision windows) + Active-Motion Sampling (idle_sample_weight=0.25 on stationary non-decision frames, task-balanced),
+# keeping uniform L1 (alpha=0.0) so decision windows guide representation & sampling without stealing L1 capacity.
+type: hri_act
+train_data:
+  dataset: D_forecast
+  cameras: [front_oblique, overhead_oblique, wrist]
+action_mode: continuous
+use_intent: false
+use_forecast: true
+chunk_size: 40
+n_action_steps: 1
+temporal_ensemble_coeff: null
+vision_backbone: resnet18
+pretrained_backbone_weights: ResNet18_Weights.IMAGENET1K_V1
+dim_model: 256
+n_heads: 8
+dim_feedforward: 1024
+n_encoder_layers: 4
+n_decoder_layers: 1
+use_vae: true
+kl_weight: 10.0
+dropout: 0.1
+optimizer_lr: 1.0e-4
+optimizer_lr_backbone: 1.0e-5
+optimizer_weight_decay: 1.0e-4
+forecast_key: observation.human_forecast
+forecast_valid_key: observation.forecast_valid
+forecast_horizons: 10
+forecast_joints: 6
+forecast_dt_s: 0.1
+forecast_hidden_dim: 256
+
+forecast_arch: structured_transformer
+forecast_n_layers: 0
+forecast_n_heads: 4
+forecast_activation: gelu
+forecast_dropout: 0.1
+forecast_in_cvae: false
+
+decision_loss:
+  enabled: true
+  alpha: 0.0
+  non_decision_forecast_drop: 0.5
+  decision_forecast_drop: 0.0
+  idle_sample_weight: 0.25
+  idle_vel_thresh: 0.02
+  idle_act_thresh: 0.02
+  event_windows:
+    onset:            {events: [human_motion_onset, forecast_follow_started, forecast_continuous_follow, forecast_handover_prep], t_before: 0.0, t_after: 1.0}
+    target_selection: {events: [pick_start, forecast_prep, forecast_route_update, phase_basis_forecast, forecast_commit], t_before: 0.0, t_after: 1.0}
+    pre_commit:       {events: [forecast_commit, pointing_confirmed, observed_cloth_target, target_observed], t_before: 1.0, t_after: 0.0}
+    switch:           {events: [human_intention_change, switch_observed], t_before: 1.0, t_after: 1.0}
+    avoid:            {events: [avoid_decision], match: {avoid_decision: {forecast: [true]}}, exclude: {avoid_decision: {decision: [continue]}}, t_before: 0.0, t_after: 0.5}
+    fault_recovery:   {t_after: 1.0}
+
+diagnostics:
+  every_steps: 500
+  batch: 64
+  stop:
+    grad_zero_below: 1.0e-10
+    grad_zero_log_rows: 10
+    zh_var_below: 1.0e-8
+    zh_var_diag_rows: 3
+    dead_unit_above: 0.9
+    dead_unit_diag_rows: 3

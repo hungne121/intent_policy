@@ -19,16 +19,24 @@ class Expert(BaseExpert):
         # 55/QĐ-DL: close the fingers ACROSS the 2.4 cm grip bar (world Y), not along its 10 cm length (world X)
         ep.env.cfg['tool_yaw_deg'] = TOOL_YAW_DEG
 
+    def _layout(self):
+        """(tray xy, robot handle xy, human handle xy) of this episode (75/QĐ-DL variation v2), else the constants."""
+        lay = getattr(self.ep, 'layout', None) or {}
+        if lay.get('vspec') is None:
+            return TRAY_XY, HANDLE['robot'], HANDLE['human']
+        return (np.asarray(lay['tray'], float), np.asarray(lay['handle']['robot'], float),
+                np.asarray(lay['handle']['human'], float))
+
     def run(self):
         ep = self.ep
-        hxy = HANDLE['robot']
-        handle_tcp = lambda: np.r_[ep.pos('tray')[:2] + (hxy - TRAY_XY), ep.pos('tray')[2] + (HANDLE_Z - .624) + GRASP_DZ]
+        tray_xy, hxy, human_xy = self._layout()
+        handle_tcp = lambda: np.r_[ep.pos('tray')[:2] + (hxy - tray_xy), ep.pos('tray')[2] + (HANDLE_Z - .624) + GRASP_DZ]
         above = lambda: handle_tcp() + [0, 0, .10]
-        near_handle = lambda: np.linalg.norm(ep.wrist()[:2] - HANDLE['human']) < .06 and ep.hand_speed < .03
+        near_handle = lambda: np.linalg.norm(ep.wrist()[:2] - human_xy) < .06 and ep.hand_speed < .03
         if self.forecast_mode:
             # FOLLOW reading (QD-DL-54): the 1 s forecast end point heads for the human handle -> move above the
             # robot handle at human pace, safety from the observed person in parallel (follow_step)
-            yield from ep.wait(lambda: self.plan.heads_to(HANDLE['human']) or near_handle(), 'observe')
+            yield from ep.wait(lambda: self.plan.heads_to(human_xy) or near_handle(), 'observe')
             ep.event('forecast_prep')
             while not near_handle() and not ep.reached(above(), .004):
                 yield self.plan.follow_step(above(), 'approach')
@@ -59,7 +67,7 @@ class Expert(BaseExpert):
     def success(self):
         ep = self.ep
         tray = ep.pos('tray')
-        ok = (np.linalg.norm(tray[:2] - TRAY_XY) < .03 and abs(tray[2] - ep.initial['tray'][2]) < .01
+        ok = (np.linalg.norm(tray[:2] - self._layout()[0]) < .03 and abs(tray[2] - ep.initial['tray'][2]) < .01
               and marks_left(ep) == 0 and ep.attached_name() is None)
         return ok, None if ok else 'tray_or_marks'
 

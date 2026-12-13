@@ -22,7 +22,7 @@ Các nơi cho thuê phổ biến: RunPod, Vast.ai. Cả hai trả trước bằn
 
 ```bash
 cd ~/ur_ws/src/intent_policy
-bash workstation/rent/pack.sh        # tạo outputs/rent/pif_rent_<ngày>.tar.gz, khoảng 50 KB
+bash workstation/rent/pack.sh        # tạo outputs/_archive/rent/pif_rent_<ngày>.tar.gz, khoảng 50 KB
 ```
 
 **2. Tạo máy** theo bảng trên, đợi máy chạy, rồi bấm **Connect → Jupyter Lab**.

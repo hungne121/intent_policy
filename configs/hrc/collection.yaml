@@ -8,7 +8,7 @@ review_camera: overhead_oblique      # preview video camera (68/QĐ-DL: was top;
 review_hw: [480, 640]
 modes: [observed, forecast]
 datasets:
-  root: outputs/datasets_hrc
+  root: outputs/hrc_ds_1_0/data              # 75/QĐ-DL: hrc-ds-1.0 shards (QĐ-VH-10)
   observed: hrc_observed
   forecast: hrc_forecast
   reports: collection_reports
@@ -41,7 +41,11 @@ groups:
       I3: [switch_before_commit, switch_after_commit]
       C4: [switch_before_commit, switch_after_commit]
     modes: [observed, forecast]
-    variation: false                  # 62/QĐ-DL: debug change of mind without N1 variation first, then re-enable per factor
+    variation: true                   # QD-DL-83 (29/11): N6 with variation (KH-DL-02 'N6 bật biến thể'); was false (62/QĐ-DL debug)
+  N7:                                 # 25/QĐ-KT (05/12/2026): physical perturbation for DSR (object displaced while the robot reaches)
+    variants: {default: [nominal]}
+    modes: [forecast]
+    variation: true
   CORR:                               # 32/QĐ-HL corrective cells (configs/hrc/corrective_collection.yaml); use with --corrective
     variants: {default: []}
     modes: [forecast]
@@ -51,13 +55,40 @@ groups:
     modes: [observed, forecast]
     variation: false
 
+# 52/QĐ-HL bản 2 (05/12/2026, user: "Rút ngắn I1, C4"): benchmark success after the first k sub-goals (episode ends there);
+# the person's script and the policy are unchanged. I1: 1 cup on a coaster (of 3); C4: 2 parts installed by the person (of 3).
+benchmark_shortened: {I1: 1, C4: 2}
+
+# 25/QĐ-KT (05/12/2026, user: DSR = the robot meets a disruption while running (object moved, dropped, person intruding)
+# and still reaches the goal). N7 displace: one event per episode, same rule and seed stream for every model
+# (HRIBench: perturbation schedules independent of the policy, fixed across models). Dropping is not implemented yet.
+n7:
+  displace:
+    trigger_xy_m: 0.10                  # the robot's TCP within 10 cm (xy) of the object: it is reaching for it
+    trigger_z_m: 0.78                   # and below travel height (TRAVEL_Z 0.80): descending, not passing over
+    shift_m: [0.04, 0.08]               # 4-8 cm: more than the grasp tolerance, stays on the table / in reach
+    clear_m: 0.06                       # new place clear of the other objects (xy)
+    palm_clear_m: 0.15                  # and away from the person's palm
+  targets:
+    I1: [cup0, cup1, cup2]
+    I2: [cake]
+    I3: [Lx, Ly, Rx, Ry]
+    C1: [cupL, cupR]
+    W2: [block0, block1, block2, block3, block4, block5]
+    W3: [item0, item1, item2, item3, item4, item5]
+
 # N1 generic variation (shared/variation.py); applied in N1, N5 and N6 (one nominal distribution for all groups)
 n1:
   speed_scale: [0.8, 1.2]             # measured: HY-Motion peak wrist speed p10 / p90 across samples 0.80 / 1.24
   start_shift_s: [-0.3, 0.6]          # design value
   pause: {probability: 0.5, after_s: [0.5, 3.0], duration_s: [0.3, 0.8]}   # design value
   robot_tcp_offset_m: [0.01, 0.01, 0.01]   # 65/QĐ-DL pilot (was ±3/±3/±2 cm: seeds 300111 / 300114 stalled); start state checked (IK, collision, joint limits), resampled + logged
-  per_task: {}                        # per-task overrides of the keys above, e.g. {I2: {speed_scale: [0.9, 1.1]}}
+  # 52/QĐ-HL (05/12/2026, user: "giảm thiểu số biến trong những task quá khó"): generic variation off in the 4 hardest tasks
+  per_task:
+    I1: {speed_scale: [1.0, 1.0], start_shift_s: [0.0, 0.0], pause: {probability: 0.0, after_s: [0.5, 3.0], duration_s: [0.3, 0.8]}}
+    W3: {speed_scale: [1.0, 1.0], start_shift_s: [0.0, 0.0], pause: {probability: 0.0, after_s: [0.5, 3.0], duration_s: [0.3, 0.8]}}
+    C4: {speed_scale: [1.0, 1.0], start_shift_s: [0.0, 0.0], pause: {probability: 0.0, after_s: [0.5, 3.0], duration_s: [0.3, 0.8]}}
+    C2: {speed_scale: [1.0, 1.0], start_shift_s: [0.0, 0.0], pause: {probability: 0.0, after_s: [0.5, 3.0], duration_s: [0.3, 0.8]}}
 
 # N5 forecast faults (shared/forecast_fault.py)
 n5:
@@ -68,7 +99,7 @@ n5:
   # 16/QĐ-HL: generator_version v1 = generator of the collected N5 data (kept reproducible; collection uses it);
   # v2 = continuous generator (elbow hint, 0.1 s-anchored time warp, offset slew 0.9 x jump_tol, strict validator); a NEW N5
   # version, not equivalent to v1 (docs/reports/N5_INJECTOR_2026-11-19.md). HRCEnv policy eval sets policy_generator_version.
-  generator_version: v1_collection_hrc-ds-0.5          # generator that produced the collected N5 data
+  generator_version: v2_continuous_eval_2026-11-19     # QD-DL-83 (29/11): hrc-ds-1.0 N5 collected with v2 (KH-DL-02 'Thu N5 bằng v2'); v1 = hrc-ds-0.5
   policy_generator_version: v2_continuous_eval_2026-11-19
   policy_trigger: hand_speed_above_still_bound
   policy_trigger_speed: {file: configs/hrc/events.yaml, section: metric, key: hand_still_max_m_s}
@@ -80,7 +111,10 @@ n5:
   duration_s: [0.5, 1.0]              # measured: goal-revealing human motion lasts 0.5-1 s (PIF §8.12, 30/10)
   ramp_s: 0.25                        # design value: continuity (<= 4 cm offset change per tick at 1 s)
   spatial_fault: {amplitude_m: [0.12, 0.20]}     # >= target_radius_m; 1.5-2.5 x measured ManiCast 1 s error 79.5 mm
-  temporal_fault: {progress_scale: [0.3, 0.6]}   # design value: forecast lags the motion
+  temporal_fault: {progress_scale: [0.0, 0.3]}   # ADR-DL-04 (29/11): was [0.3, 0.6] = 1 s wrist shift median 1.6 cm (p90 4.3) < natural
+                                                 #   ManiCast error 5.9 cm (ds10a, 89 eps): not visible; now the forecast nearly freezes
+  min_effect_m: 0.12                  # ADR-DL-04: an applied fault must shift the 1 s wrist forecast >= this (~2x the measured natural
+                                      #   error median 0.059 m; = target radius spatial_fault uses), else 'fault_weak' -> rejected
   direction_fault: {yaw_deg: [20., 40.]}         # >= 0.12 m at 1 s for a wrist ~0.4 m from the shoulder
   checks: {bone_tol_m: 0.01, start_tol_m: 0.04, jump_tol_m: 0.05}
   per_task: {}
@@ -88,3 +122,55 @@ n5:
 
 quality:
   review_allowed_contacts: true   # 64/QĐ-DL: B criterion confirmed by the user 17/11 13:56 (intended grasp / support contacts only)
+
+# ---------------------------------------------------------------- TTr-DL-11 / 75/QĐ-DL (25/11/2026): anti-memorisation v2
+# hand, position and timing of the person vary moderately per episode (shared/layout_variation.py); the layout keeps its
+# intent. enabled: false = hrc-ds-0.5 behaviour. All magnitudes PROPOSED in TTr-DL-11 (to be approved on the preview videos).
+variation_v2:
+  enabled: true                     # QD-DL-80 (29/11/2026): on for hrc-ds-1.0 collection
+  layout: {shift_m: 0.03, rot_deg: 8., spacing: [0.9, 1.1], mirror_p: 0.5}   # whole cluster; mirror about the person's midline
+  place: {sigma_m: 0.008, clip_m: 0.02, yaw_deg: 10.}                       # each placement by the person
+  stand: {x_m: 0.03, y_m: 0.02}                                              # the person's standing spot
+  hand: {threshold_m: 0.08, switch_min_move_m: 0.12, switch_rest_m: 0.15}
+  per_task:                         # QD-DL-87 (30/11): W1/W2 without the layout level (user: in W the object choice and the timing
+    W1: {layout: false, hand_switch: false}   #   matter, not the layout). Ablation outputs/hrc_ds_1_0/w_ablation_1130: W1 with v2 off 12/18 vs
+    I1: {layout: false, hand_switch: false, timing: false, place: false}   # 52/QĐ-HL (05/12): hardest 4 tasks, v2 levels off
+    W3: {layout: false, hand_switch: false, timing: false, place: false}
+    C4: {layout: false, hand_switch: false, timing: false, place: false}
+    C2: {layout: false, hand_switch: false, timing: false, place: false}
+    W2: {layout: false, hand_switch: false}   #   ~11 % with v2 on (contacts in avoid_evade); W3 keeps its layout (43 %, already collected)                         # hand switch threshold around the midline; 29/11: no
+                                    #   switch on a move shorter than switch_min_move_m from the active palm (W2 300000 t 15.05: the
+                                    #   6 cm lift after a release switched hands, the other hand flew 0.45 m in 0.3 s, forearm 736 deg/s); switch only while the active palm is
+                                    #   within switch_rest_m of its rest (C2 300000 t 22.15: switch with the hand out on the table, the released
+                                    #   hand lost the lean and jumped 17 cm, upper arm 470 deg/s)
+  timing: {start_rest_s: [2.0, 3.5], reaction_s: [0.1, 1.5], early_p: 0.2}  # user 25/11: rest >= 2 s before the first motion, then
+                                    #   varied; delay after a wait for the robot; early start. N1 start_shift is 0 under v2
+
+# QD-DL-77 (6), 28/11/2026: LeRobot per-frame `task` string = this instruction when `language_tasks.enabled` (SmolVLA
+# baseline); off = the task code (hrc-ds-0.5 behaviour). The task code stays in the sidecar (task_name). Texts follow
+# the scenario docstrings (intent_policy/scenarios/*.py).
+language_tasks:
+  enabled: true                     # QD-DL-80 (29/11/2026)
+  text:
+    I1: "put each cup on the coaster the person sets down"
+    I2: "put the cake on the plate the person points at"
+    I3: "give the person the cake they point at"
+    C1: "lift each cup so the person can lay a cloth under it, then put it back"
+    C2: "take the brush from the person and sweep the dust under the cup and the clock, then give the brush back"
+    C3: "lift the tray together with the person while they wipe under it, then lower it"
+    C4: "put the matching part on the person's palm at the socket they hold it at"
+    W1: "put one can in each receiving tray while the person moves the cakes"
+    W2: "sort the colour blocks into their colour trays together with the person"
+    W3: "pack the items the person does not take into the robot's box"
+
+# QD-DL-77 (4), 28/11/2026: automatic per-seed gate in tools/collect.py --gate (tools/seed_gate.py). A seed that fails
+# any gate is rejected and replaced; a reason above alarm_rate in one task stops for a root-cause fix. Posture limits =
+# 74/QĐ-DL human-bench limits (REBA flexion band > 60 deg; side bend 10 deg; wrist past the chest midline 5 cm;
+# bone-direction swing speed 360 deg/s; segment roll excluded, invisible), provisional until the trial run measures them in task; bone length is rigid in the
+# model, so any deviation > bone_dev_m means a broken pose.
+seed_gate:
+  posture: {flex_deg: 60., side_deg: 10., cross_m: 0.05, ang_speed_deg_s: 360., bone_dev_m: 0.005, still_palm_speed_m_s: 0.02}
+  # QD-DL-81 (29/11/2026, user): side_deg applies only while the active palm is still (< still_palm_speed_m_s); a side lean
+  #   during a reach is natural. Measured 29/11 (outputs/hrc_ds_1_0/side_still_1129, 10 tasks x 1 seed): still median 0 deg,
+  #   max 5.8 (C4 palm offered); moving max 16 deg (W3)
+  alarm_rate: 0.10

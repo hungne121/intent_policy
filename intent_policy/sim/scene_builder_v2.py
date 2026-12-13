@@ -98,6 +98,12 @@ def object_geoms(key: str, obj: dict) -> list[dict]:
         return [dict(name=f'{key}_geom', type='box', size=[hx, hy, hz]),
                 dict(name=f'{key}_handle', type='box', size=[a, b, c], pos=[0, 0, hz + c],
                      **({'rgba': obj['handle_color']} if 'handle_color' in obj else {}))]
+    if obj.get('collision'):
+        # 13/12/2026 (configs/scene/common.yaml collision_override): the visible shape is kept (camera images unchanged), the
+        # contacts come from an invisible geom of another shape (I2 cake: round ellipsoid -> flat-sided box)
+        c = obj['collision']
+        return [dict(name=f'{key}_geom', type=obj['shape'], size=obj['size'], contype='0', conaffinity='0', mass='0'),
+                dict(name=f'{key}_collision', type=c['type'], size=c['size'], rgba='0 0 0 0')]
     return [dict(name=f'{key}_geom', type=obj['shape'], size=obj['size'])]
 
 

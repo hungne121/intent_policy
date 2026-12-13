@@ -1,0 +1,4 @@
+# Models of the main table (final2_1205, 05/12/2026; outputs/ket_qua_hribench_2026-12-05), for tools/demo_live.py.
+ours:   {checkpoint: outputs/official/models/IA-ACT_R3A, note: "IA-ACT R3A 10k (ia_act_dg_active), forecast input"}
+a_act:  {checkpoint: outputs/official/models/A-ACT-FT,   note: "A-ACT 60k + 20k fine-tune on the R3A set, no forecast (m1_noh)"}
+r_act:  {checkpoint: outputs/official/models/R-ACT-FT,   note: "R-ACT 60k + 30k fine-tune, reactive data, no forecast (m0)"}

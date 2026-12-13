@@ -41,7 +41,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import gymnasium as gym
+import os
 import numpy as np
+import mujoco
 import yaml
 from intent_policy.shared.sim_env import ROOT, DT
 
@@ -70,7 +72,8 @@ def policy_observation(ep, cameras, image_hw):
     return {'pixels': {c: np.asarray(ep.env.render(c, w, h), np.uint8) for c in cameras},
             'agent_pos': np.r_[q, qd, grip].astype(np.float32),
             'human_forecast': np.asarray(fc, np.float32).reshape(-1),
-            'forecast_valid': np.array([float(mc.valid)], np.float32)}
+            'forecast_valid': np.array([float(mc.valid)], np.float32),
+            'human_pose': np.asarray(ep.kp, np.float32).reshape(-1)}      # KT-27: the recorder's observation.human_pose (current-pose ablation)
 
 
 @dataclass
@@ -100,7 +103,8 @@ class HRCEnv(gym.Env):
             'pixels': gym.spaces.Dict({c: gym.spaces.Box(0, 255, (h, w, 3), np.uint8) for c in self.cameras}),
             'agent_pos': gym.spaces.Box(-np.inf, np.inf, (STATE_DIM,), np.float32),
             'human_forecast': gym.spaces.Box(-np.inf, np.inf, (FORECAST_DIM,), np.float32),
-            'forecast_valid': gym.spaces.Box(0, 1, (1,), np.float32)})
+            'forecast_valid': gym.spaces.Box(0, 1, (1,), np.float32),
+            'human_pose': gym.spaces.Box(-np.inf, np.inf, (18,), np.float32)})
         self.action_space = gym.spaces.Box(-np.inf, np.inf, (7,), np.float32)
         self.fault_type = c.fault_type
         self.ep = None
@@ -136,7 +140,9 @@ class HRCEnv(gym.Env):
             self._label_phase(action)
             self._count_clipping(action)
         ep.step(action)                                   # same path as the expert's commands
-        self._after_step()
+        self._after_step(emit=not expert)                 # 12/12 (KT-27 #5): the expert's close_on already emits robot_grasp
+        if self.n7 is not None and not self.n7['done']:
+            self._n7_perturb()
         now = self._success_now()
         if now:
             self.streak_start = ep.t if self.streak_start is None else self.streak_start
@@ -144,7 +150,10 @@ class HRCEnv(gym.Env):
         else:
             self.streak, self.streak_start = 0, None
         terminated = truncated = False
-        if self.sc.human_done(ep) and self.streak >= self.hold_ticks:
+        # 12/12 (KT-27 #1): a shortened benchmark task (52/QĐ-HL) ends once its k sub-goals have held for hold_ticks, as
+        # collection.yaml benchmark_shortened says ("episode ends there"); it used to run on to the time limit and was scored
+        # on the final state, so a later grasp of the next cup failed an episode whose first cup was placed.
+        if self.streak >= self.hold_ticks and (self.sc.human_done(ep) or self._shortened_k()):
             terminated = True
         elif ep.tick >= ep.max_ticks:
             truncated = True
@@ -192,6 +201,13 @@ class HRCEnv(gym.Env):
                                    group='N5', trigger=n5['policy_trigger'], generator_version=n5['generator_version'], hand_motion_bound_m_s=self.hand_motion_bound)
         elif self.fault_type is not None:
             raise ValueError(f'fault_type {self.fault_type!r} only with group N5 (got {self.group})')
+        # 25/QĐ-KT: N7 physical perturbation (object displaced as the robot reaches for it), one per episode, same rule and
+        # seed stream for every model (configs/hrc/collection.yaml n7)
+        self.n7 = None
+        if self.group == 'N7':
+            n7 = CFG['n7']
+            self.n7 = dict(cfg=n7, targets=list(n7['targets'].get(self.task, [])), done=False,
+                           rng=np.random.default_rng([int(seed), 7, 7]))
         self.wall0 = time.time()
         ep = Episode(self.task, 'forecast', seed, scene, positions, xml, predictor(), out=None,
                      max_ticks=sc.MAX_TICKS, review_camera=CFG['review_camera'], review_hw=CFG['review_hw'],
@@ -296,18 +312,103 @@ class HRCEnv(gym.Env):
         if np.any(np.abs(arm - self.ep.d.qpos[env.qids]) > vmax + 1e-12):
             self.clip['joint_speed_ticks'] += 1
 
-    def _after_step(self):
+    def _after_step(self, emit=True):
         ep = self.ep
         att = ep.attached_name()
-        if att is not None and att != self._attached_prev:
+        if emit and att is not None and att != self._attached_prev:
             ep.event('robot_grasp', object=att)
         self._attached_prev = att
 
+    def _n7_perturb(self):
+        """25/QĐ-KT N7 displace: the first time the robot's TCP comes within trigger_xy_m (xy) of a target object that rests
+        on its support, below trigger_z_m, with no object held, the object is moved shift_m in a seeded direction (first
+        valid of 16 directions: reachable, clear of the other objects and of the person's palm), velocity zeroed."""
+        ep, n7 = self.ep, self.n7
+        c = n7['cfg']['displace']
+        if ep.attached_name() is not None or not n7['targets']:
+            return
+        tcp = ep.tcp()
+        if tcp[2] > c['trigger_z_m']:
+            return
+        # 12/12 (KT-27 #3): the object the robot is reaching for = the NEAREST eligible target within trigger_xy_m (was the first
+        # in the list: in I3 the tray neighbour Lx / Rx was moved while the robot reached for Ly / Ry, and the check then failed
+        # the episode for "Lx moved")
+        cand = [o for o in n7['targets'] if o in ep.positions and o not in ep.held_by_human
+                and abs(ep.pos(o)[2] - ep.initial[o][2]) <= .02 and np.linalg.norm(tcp[:2] - ep.pos(o)[:2]) <= c['trigger_xy_m']]
+        for o in sorted(cand, key=lambda k: float(np.linalg.norm(tcp[:2] - ep.pos(k)[:2])))[:1]:
+            p = ep.pos(o)
+            from intent_policy.shared.sim_env import robot_reaches
+            rng = n7['rng']; dist = float(rng.uniform(*c['shift_m'])); a0 = float(rng.uniform(0, 2 * np.pi))
+            palm = None if ep.pose is None else np.asarray(ep.pose['palm'], float)
+            others = [ep.pos(k) for k in ep.positions if k != o and not k.startswith('decor')]
+            lo, hi = (float(x) for x in c['shift_m'])
+            # KT-27 #13: the seeded distance first, then the rest of the 4-8 cm band (a clear place is rare next to tray rims)
+            tries = [(dd, a0 + k * np.pi / 8) for dd in [dist] + [x for x in np.linspace(lo, hi, 5) if abs(x - dist) > 1e-6] for k in range(16)]
+            for dist, a in tries:
+                q = p + dist * np.array([np.cos(a), np.sin(a), 0.])
+                if not robot_reaches(q[:2]):
+                    continue
+                if any(np.linalg.norm(q[:2] - x[:2]) < c['clear_m'] and abs(q[2] - x[2]) < .08 for x in others):
+                    continue
+                if palm is not None and np.linalg.norm(q[:2] - palm[:2]) < c['palm_clear_m']:
+                    continue
+                m, d = ep.m, ep.d
+                j = int(m.body(o).jntadr[0]); qa, va = int(m.jnt_qposadr[j]), int(m.jnt_dofadr[j])
+                old = d.qpos[qa:qa + 7].copy()
+                d.qpos[qa:qa + 3] = q; d.qvel[va:va + 6] = 0.
+                mujoco.mj_forward(m, d)
+                # KT-27 #13 (12/12): the new place must not interpenetrate anything (tray rims, decor). Without this check the
+                # I2 cake landed in the source-tray rim: it was shot away (seed 300861: x 18 m) or never attachable; the resume
+                # expert failed 3/3. Penetration bound = contacts.yaml rigid_penetration_m (0.5 mm) x 4 (resting compliance)
+                bid = m.body(o).id
+                deep = any(min(int(m.geom_bodyid[c.geom1] == bid), 1) + int(m.geom_bodyid[c.geom2] == bid) == 1 and c.dist < -2e-3
+                           for c in d.contact[:d.ncon])
+                if deep:
+                    d.qpos[qa:qa + 7] = old; mujoco.mj_forward(m, d)
+                    continue
+                ep.n7_rest = dict(getattr(ep, 'n7_rest', {}), **{o: q.copy()})   # KT-27 #3: new rest place (I3 'unmoved' check)
+                ep.event('disruption', kind='displace', object=o, shift_m=round(dist, 3), angle_deg=round(float(np.degrees(a)) % 360, 1),
+                         xy_from=np.round(p[:2], 3).tolist(), xy_to=np.round(q[:2], 3).tolist())
+                n7['done'] = True
+                return
+            n7['done'] = True                             # no valid place: no perturbation in this episode (logged)
+            ep.event('disruption_skipped', object=o, reason='no_valid_place')
+            return
+
     # ------------------------------------------------------------------ scoring
+    def _shortened_k(self):
+        """52/QĐ-HL: k sub-goals of a shortened benchmark task, else None (HRC_FULL_TASKS=1: full tasks, diagnosis)."""
+        return (CFG.get('benchmark_shortened') or {}).get(self.task) if not os.environ.get('HRC_FULL_TASKS') else None
+
     def _expert_success(self):
-        """expert.success() with its FSM-only fields filled by the evaluator (module docstring)."""
+        """expert.success() with its FSM-only fields filled by the evaluator (module docstring). 12/12 (KT-27 #4): the
+        fields are restored afterwards; they used to stay set, so a DAgger takeover expert (i2_resume copies `selected`
+        from env.expert) inherited the ground-truth plate, and an expert run through the env had its I3 phase forced to
+        'done' every tick."""
         ep, ex = self.ep, self.expert
+        # 52/QĐ-HL bản 2 (05/12/2026, user: "Rút ngắn I1, C4"): shortened benchmark task = the first k sub-goals
+        k = self._shortened_k()
+        if k:
+            # KT-27 #1b (12/12): the k sub-goal objects must rest in place, released; the robot may already hold the NEXT cup /
+            # part (A-ACT 300801: next cup grasped 0.4 s after the first was set down, then the episode ran to the limit)
+            if self.task == 'I1':
+                from intent_policy.scenarios.i1 import CUPS, COASTER_T
+                held = ep.attached_name()
+                n = 0
+                for r in range(3):
+                    co = ep.pos(f'coaster{2 - r}')
+                    n += any(c != held and np.linalg.norm(ep.pos(c)[:2] - co[:2]) < .02
+                             and abs(ep.pos(c)[2] - (co[2] + COASTER_T / 2 + .037 + .008)) < .01 for c in CUPS)   # = i1_expert.cups_on
+                return (n >= k), None if n >= k else f'cups_on_coasters_{n}_of_{k}'
+            if self.task == 'C4':
+                from intent_policy.scenarios.c4 import sockets_of
+                sk = sockets_of(ep)
+                taken = {e.get('object') for e in ep.events if e.get('event') == 'human_grasp'}
+                n = sum(1 for i, xy in sk.items() if np.linalg.norm(ep.pos(f'part{i}')[:2] - xy) < .03 and ep.pos(f'part{i}')[2] < .67
+                        and f'part{i}' in taken and f'part{i}' not in ep.held_by_human)
+                return (n >= k), None if n >= k else f'parts_installed_{n}_of_{k}'
         saved = ep.phase
+        saved_ex = {k: getattr(ex, k) for k in ('selected', 'phase') if hasattr(ex, k)}
         if self.task == 'I1':
             ep.phase = 'done'
         elif self.task == 'I2':
@@ -318,6 +419,8 @@ class HRCEnv(gym.Env):
             ok, reason = ex.success()
         finally:
             ep.phase = saved
+            for k, v in saved_ex.items():
+                setattr(ex, k, v)
         if ok and hasattr(self.sc, 'check'):
             ok, reason = self.sc.check(ep, self.info)
         return bool(ok), reason
@@ -325,10 +428,29 @@ class HRCEnv(gym.Env):
     def _success_now(self):
         return self._expert_success()[0]
 
+    def _fluency(self, ep, robot_speed, summary):
+        """Hoffman (2019, Evaluating Fluency in Human-Robot Collaboration, IEEE THMS) objective measures over the task time
+        [0, t_end] (t_end = success time, else the episode end), per tick: robot idle = TCP speed <= onset_speed_m_s
+        (controller arrival tolerance); human idle = active-wrist speed <= events.yaml metric.hand_still_max_m_s (measured
+        0.08 m/s); concurrent activity = both active. Shares of the task time (01/KH-HL A3, 26/11/2026)."""
+        from intent_policy.shared.events import CFG as EV
+        if len(ep.trace) < 2:
+            return None
+        w = np.array([r['wrist'] for r in ep.trace])
+        hs = np.r_[0., np.linalg.norm(np.diff(w, axis=0), axis=1) / DT]
+        t = np.array([r['t'] for r in ep.trace])
+        t_end = summary['duration_s'] if not summary['success'] else (self.streak_start or ep.t)
+        keep = t <= t_end + 1e-9
+        r_act, h_act = robot_speed[keep] > self.onset_speed, hs[keep] > float(EV['metric']['hand_still_max_m_s'])
+        n = max(int(keep.sum()), 1)
+        return dict(robot_idle_ratio=round(float(1 - r_act.mean()), 4), human_idle_ratio=round(float(1 - h_act.mean()), 4),
+                    concurrent_activity=round(float((r_act & h_act).sum() / n), 4), task_time_s=round(float(t_end), 3))
+
     def _finish(self, truncated):
         from intent_policy.data.episode_quality import classify, observable
         ep = self.ep
         ok, reason = self._expert_success()
+        state_reason = reason                              # KT-27 #6: the unmet condition, kept next to 'time_limit'
         if ep.human_failed:
             ok, reason = False, 'human_reach_failed'
         elif not ok and truncated:
@@ -346,9 +468,11 @@ class HRCEnv(gym.Env):
         speed = np.r_[0., np.linalg.norm(np.diff(tcp, axis=0), axis=1) / DT] if len(tcp) else np.zeros(0)
         moving = np.flatnonzero(speed > self.onset_speed)
         near = [r['robot_person_m'] for r in ep.trace if r['robot_person_m'] is not None]
+        fluency = self._fluency(ep, speed, s)
         valid = [r['forecast_valid'] for r in ep.trace]
         rec = dict(task=self.task, variant=self.variant, group=self.group, seed=ep.seed,
-                   success=bool(s['success']), failure_reason=s['failure_reason'],
+                   success=bool(s['success']), failure_reason=s['failure_reason'], failure_state=None if ok else state_reason,
+                   rules_version='eval-rules-2026-12-12',
                    duration_s=s['duration_s'], ct_s=None if not s['success'] else round(self.streak_start or ep.t, 3),
                    time_limit_s=round(ep.max_ticks * DT, 2), truncated=bool(truncated), ticks=ep.tick,
                    grade=grade, grade_reasons=grade_reasons, physics_valid=s['physics_valid'],
@@ -359,7 +483,9 @@ class HRCEnv(gym.Env):
                    robot_limits_ok=s.get('robot_limits_ok'), grasp_drops=(s.get('robot_limits') or {}).get('grasp_drops'),
                    min_robot_person_m=None if not near else round(float(min(near)), 4),
                    robot_onset_s=None if not len(moving) else round(float(moving[0] * DT), 3),
-                   onset_speed_m_s=self.onset_speed,
+                   onset_speed_m_s=self.onset_speed,   # robot_onset_s = first TCP motion of any kind (I2: the cake pick at 0.05 s,
+                                                         # intent-independent); intent timing = metrics (t_cue_onset, t_response, AM)
+                   fluency=fluency,
                    first_robot_grasp_s=next((e['t'] for e in ep.events if e.get('event') == 'robot_grasp'), None),
                    forecast_valid_ratio=round(float(np.mean(valid)), 4) if valid else None,
                    env_clipping=self.clip,

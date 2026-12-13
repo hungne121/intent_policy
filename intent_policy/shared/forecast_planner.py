@@ -11,7 +11,7 @@ forecast: FOLLOW readings return None and AVOID tests only the observed wrist.
 """
 import numpy as np
 
-from intent_policy.shared.sim_env import INTENT, BASE_XY
+from intent_policy.shared.sim_env import INTENT, BASE_XY, STATION
 
 MIN_HAND_SPEED = float(INTENT['min_hand_speed_m_s'])
 TARGET_RADIUS = float(INTENT['target_radius_m'])
@@ -21,6 +21,37 @@ FOLLOW_INDEX = int(INTENT['follow_point_index'])
 SAFETY_BAND = float(INTENT['safety_band_m'])
 FOLLOW_GOAL_CLEAR = float(INTENT['follow_goal_clear_m'])
 EMERGENCY_CLEAR = float(INTENT['emergency_clear_m'])
+SSM_V2 = STATION['ssm_v2']                       # QD-DL-78; read per call so tools can switch it on in-process
+SSM_REACTION = float(STATION['predictive_avoidance']['ssm_reaction_s'])
+
+
+def approach_speed(ep):
+    """Observed wrist speed TOWARDS the robot (m/s, >= 0): the mean wrist velocity of the last 4 ticks projected on the
+    unit vector from the closest arm point to the closest robot point (ISO/TS 15066:2016 5.5.4: v_h is the person's
+    speed in the direction of the robot). No pair in range: the full observed speed (conservative)."""
+    from intent_policy.shared.sim_env import DT
+    hist = ep.history[-5:]
+    if len(hist) < 2:
+        return 0.
+    w = np.asarray(hist, float)[:, ep.wrist_index()]
+    v = (w[-1] - w[0]) / (DT * (len(w) - 1))
+    ep.validator.robot_near_human(include_held=True)
+    away = ep.validator.away
+    return float(np.linalg.norm(v)) if away is None else max(0., float(np.dot(v, away)))
+
+
+def ssm_distance(ep, floor):
+    """QD-DL-78 one rule for every task: S = floor + v_h,approach (T_r + T_s), T_s = robot speed / work_accel."""
+    from intent_policy.shared.cartesian_controller import WORK_ACCEL
+    t_stop = float(np.linalg.norm(ep.controller.follower.velocity)) / WORK_ACCEL
+    return float(floor) + approach_speed(ep) * (SSM_REACTION + t_stop)
+
+
+def ssm_keep_clear(ep):
+    """Hold distance for FOLLOW: the fixed 56/QĐ-DL rule, or (ssm_v2.follow) the SSM distance with the 4 cm floor."""
+    if not SSM_V2['follow']:
+        return FOLLOW_KEEP_CLEAR
+    return ssm_distance(ep, SSM_V2['floor_m'])
 
 
 class ForecastPlanner:
@@ -66,7 +97,7 @@ class ForecastPlanner:
         ep = self.ep
         grip = ep.grip_open if grip is None else grip
         dist, pair = ep.validator.robot_near_human(include_held=True)
-        if pair is not None and dist < FOLLOW_KEEP_CLEAR + SAFETY_BAND:
+        if pair is not None and dist < ssm_keep_clear(ep) + SAFETY_BAND:
             if ep.phase != phase + '_safety':
                 ep.hand_holds += 1
                 ep.event('robot_yields_to_person', phase=phase, distance_m=round(dist, 4), pair=list(pair))
@@ -86,8 +117,9 @@ class ForecastPlanner:
         w = self.ep.wrist()[:2]
         v = np.asarray(BASE_XY) - goal[:2]
         v /= max(float(np.linalg.norm(v)), 1e-9)
+        clear = float(SSM_V2['follow_goal_clear_m']) if SSM_V2['follow'] else FOLLOW_GOAL_CLEAR
         for _ in range(40):
-            if np.linalg.norm(goal[:2] - w) >= FOLLOW_GOAL_CLEAR:
+            if np.linalg.norm(goal[:2] - w) >= clear:
                 break
             goal[:2] += v * .01
         return goal

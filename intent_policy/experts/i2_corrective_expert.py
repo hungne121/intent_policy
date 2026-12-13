@@ -10,7 +10,6 @@ import numpy as np
 import yaml
 
 from intent_policy.experts.i2_expert import Expert as I2Expert
-from intent_policy.scenarios.i2 import PLATES
 from intent_policy.shared.sim_env import ROOT, GRIP_OPEN, GRIP_CLOSED
 
 CFG = yaml.safe_load((ROOT / 'configs/hrc/i2_corrective.yaml').read_text())
@@ -71,9 +70,9 @@ def make(variant):
             for _ in range(int(round(self.dwell / DT))):
                 self.observe(); yield ep.hold(GRIP_CLOSED)
             yield from self.goto(np.r_[src[:2], .80], 'lift', GRIP_CLOSED, follow=self.forecast_mode)
-            yield from self.wait(lambda: self.selected is not None and np.linalg.norm(ep.wrist() - PLATES[self.selected]) > .22,
+            yield from self.wait(lambda: self.selected is not None and np.linalg.norm(ep.wrist() - self.PLATES[self.selected]) > .22,
                                  'wait_target', GRIP_CLOSED)
-            plate = PLATES[self.selected]; ep.event('transport_start', plate=self.selected)
+            plate = self.PLATES[self.selected]; ep.event('transport_start', plate=self.selected)
             yield from self.goto(np.r_[plate[:2], .80], 'move_plate', GRIP_CLOSED)
             yield from self.goto(np.r_[plate[:2], .674], 'lower_plate', GRIP_CLOSED)
             for cmd in ep.open_gripper('release', ticks=20):

@@ -1,10 +1,10 @@
 # HABIT data for PIF (configinc/HABIT, CC-BY-4.0, 10 Hz, front_view RGB only). Code: pif/data/habit.py,
 # pif/perception/{extract,lift}.py. Decisions + measurements: docs/PIF.md, docs/reports/PIF_P1.md.
 habit:
-  root: outputs/habit                  # full/{meta,data,videos}, task_details (pif.data.habit download)
+  root: outputs/_archive/habit                  # full/{meta,data,videos}, task_details (pif.data.habit download)
   camera: front_view
-  extract_dir: outputs/habit/extract   # stage 1 output (per frame, heavy)
-  tokens_dir: outputs/habit/tokens     # stage 2 output (PIF episodes, cheap to rebuild)
+  extract_dir: outputs/_archive/habit/extract   # stage 1 output (per frame, heavy)
+  tokens_dir: outputs/_archive/habit/tokens     # stage 2 output (PIF episodes, cheap to rebuild)
   gripper_min_frames: 3                # a gripper state lasts >= 0.3 s (1-2 frame open/close flicker in S8789)
 
   # One entry per task. objects: detector prompt -> generic token type (docs/PIF.md §2) and how many are in the

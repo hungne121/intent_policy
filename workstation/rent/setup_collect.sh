@@ -4,7 +4,7 @@
 set -euo pipefail
 cd /root/hrc
 apt-get update -qq && apt-get install -y -qq ffmpeg libegl1 libgl1 libopengl0 >/dev/null
-python3 -m pip install -q uv
+python3 -m pip install -q uv 2>/dev/null || python3 -m pip install -q --break-system-packages uv   # 29/11: Ubuntu 24.04 images (PEP 668)
 [ -x /root/venv/bin/python ] || python3 -m uv venv -q -p 3.12 /root/venv
 grep -v '^lerobot' workstation/env/ur_bullet312.txt | grep -viE '^(rospkg|catkin|ros)' > /tmp/req.txt
 python3 -m uv pip install -q -p /root/venv/bin/python --torch-backend cpu -r /tmp/req.txt

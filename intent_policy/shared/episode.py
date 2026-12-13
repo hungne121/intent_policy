@@ -24,6 +24,11 @@ from intent_policy.shared.cartesian_controller import (CartesianController, Huma
 from intent_policy.shared.manicast_adapter import ManiCastAdapter
 from intent_policy.shared.forecast_planner import ForecastPlanner
 from intent_policy.shared.physics_validator import PhysicsValidator
+from intent_policy.shared import layout_variation
+
+CAUTION = STATION['human_caution']      # QD-DL-79
+SWITCH_MIN_MOVE = float(layout_variation.CFG['hand']['switch_min_move_m'])   # 29/11 hand switch only on a real reach
+SWITCH_REST = float(layout_variation.CFG['hand']['switch_rest_m'])        # 29/11 ... and from (near) rest
 
 MODES = ('observed', 'forecast')
 MIN_HAND_SPEED = float(STATION['intent']['min_hand_speed_m_s'])
@@ -82,6 +87,16 @@ class Episode:
         self.events, self.trace = [], []
         self.phase, self.human_phase = 'start', 'start'
         self.held_by_human, self.kinematic, self._palm_filter = set(), {}, {}
+        # 75/QĐ-DL, TTr-DL-11: anti-memorisation variation v2 (hand / position / timing); None = hrc-ds-0.5 behaviour
+        global _REACTION
+        self.vspec = layout_variation.for_task(layout_variation.spec(self.seed), self.task) if layout_variation.enabled() else None   # 05/12: per-task levels (52/QĐ-HL)
+        self.layout = scene.get('layout')           # this episode's object / spot layout (scenario build), None = constants
+        _REACTION = layout_variation.reaction_sampler(self.vspec) if self.vspec else None
+        global _START_REST, _CLOCK
+        _START_REST = self.vspec['start_rest_s'] if self.vspec else None      # no motion before this time
+        _CLOCK = (lambda: self.t) if self.vspec else None
+        self._rt = {'goal': None, 'off0': np.zeros(3), 'off1': np.zeros(3)}
+        self.hand_switches = 0
         self.idle_hand_objects = {}
         self.env.physics_controllers.append(self._sync_idle_hand_objects)
         self._palm_up = 0.
@@ -172,7 +187,7 @@ class Episode:
               the palm keeps oscillating at 3.7 cm/s around a 3.1 cm contact offset, so `carry` does not use this) AND the
               arm reaches its own target (pose reach_error <= tol): the remaining offset is then the contact
               correction of the person model (61/66/QĐ-DL, WORLD_CLEAR_M = 0: the hand rests on the object / table
-              instead of passing into it). Measured 18/11 (outputs/diag/grasp_gap_1118/probe.jsonl): 1.8-4.5 cm,
+              instead of passing into it). Measured 18/11 (outputs/_archive/diag/grasp_gap_1118/probe.jsonl): 1.8-4.5 cm,
               mostly vertical, constant for 2 s at I1 / C1 / W1 / W2 -- the commanded grasp point lies inside a geom.
         Raises HumanReachError (-> `human_reach_timeout`) when neither holds within `timeout_s`."""
         target = np.asarray(frame['palm'], float)
@@ -255,9 +270,54 @@ class Episode:
         st[0], st[1] = x, v
         return x.copy()
 
+    def _retarget(self, f):
+        """75/QĐ-DL (variation v2): the person uses the hand on the goal's side. At the start of each `move` that reaches
+        out over the table with nothing in hand, the hand is chosen by the goal's lateral position against the episode's
+        threshold; the scripted path (written for the hand in use before) is moved onto the hand now in use: the start
+        offset fades out with the progress, and a goal at the other hand's side of the body (its rest) is mirrored to this
+        hand's side. HY-Motion curvature (right-hand clips) is mirrored for the left hand. Two-handed frames: unchanged."""
+        h, st = self.human, self._rt
+        right = h.R_yaw @ np.array([0., 1., 0.]); fwd = h.forward; pel = h.J[0]
+        side = lambda s: 1. if s == 'r' else -1.
+        goal = f.get('goal')
+        if goal is not None and (st['goal'] is None or not np.allclose(goal, st['goal'])):
+            goal = np.asarray(goal, float); start = np.asarray(f.get('start', f['palm']), float)
+            now = np.asarray(self.pose['palm'], float) if self.pose is not None else start
+            lat, out = float(np.dot(goal - pel, right)), float(np.dot(goal - pel, fwd))
+            short = self.pose is not None and float(np.linalg.norm(goal - np.asarray(self.pose['palm'], float))) < SWITCH_MIN_MOVE
+            at_rest = self.pose is not None and float(np.linalg.norm(np.asarray(self.pose['palm'], float)
+                                                                     - h.hanging_palm(h.active))) < SWITCH_REST
+            if not self.held_by_human and out > .15 and not short and at_rest:   # 29/11: switch between reaches, from rest
+                want = 'r' if lat >= self.vspec['hand_threshold_m'] else 'l'
+                if want != h.active and self.pose is not None:
+                    now = np.asarray(self.pose['idle_palm'], float)          # the other hand, resting
+                    old = np.asarray(self.pose['palm'], float).copy()               # the hand handing over
+                    h.set_active(want); self._palm_filter.pop('active', None)
+                    # 28/11 (QD-DL-77 gate): the released hand glides from where it is to its rest through the idle
+                    # palm filter instead of snapping (measured: 11 cm in one tick, forearm swing 421 deg/s, I1 300820)
+                    self._palm_filter['idle'] = [old, np.zeros(3)]
+                    self.hand_switches += 1; self.event('hand_switch', hand=want)
+            g = goal.copy()
+            if out <= .15 and lat * side(h.active) < -.05:                  # the other hand's rest: mirror to this side
+                g = goal - 2. * lat * right
+            st.update(goal=goal, off0=now - start, off1=g - goal)
+        u = f.get('progress')
+        off = (1. - u) * st['off0'] + u * st['off1'] if (goal is not None and u is not None) else st['off1']
+        palm = np.asarray(f['palm'], float) + off
+        if f.get('dev') is not None and h.active == 'l':
+            palm = palm - 2. * float(np.dot(np.asarray(f['dev'], float), right)) * right
+        f['palm'] = palm
+        return f
+
     def apply_human(self, frame):
         f = dict(frame)
+        if self.vspec is not None and f.get('idle_palm') is None:
+            f = self._retarget(f)
         f['palm'] = self._smooth_palm('active', f['palm'])
+        if self.vspec is not None and f.get('idle_palm') is None and getattr(self.human, 'natural', False):
+            # 28/11: the resting hand's spot (HumanV3.apply default) through the idle filter, so a hand released by a
+            # hand switch glides to rest (variation v2 only: off = unchanged)
+            f['idle_palm'] = self.human.hanging_palm(self.human.idle)
         if f.get('idle_palm') is not None:
             f['idle_palm'] = self._smooth_palm('idle', f['idle_palm'])
         self.human_phase = f.get('phase', self.human_phase)
@@ -322,6 +382,10 @@ class Episode:
             elif self.tick - best_tick >= STALL_TICKS:
                 raise MotionStalled(f'{phase} target {np.round(g, 3).tolist()}, TCP {self.tcp().round(3).tolist()}')
             if clear > 0:
+                if keep_clear is None:                  # QD-DL-78: velocity SSM on the default rule (off = fixed 4 cm)
+                    from intent_policy.shared.forecast_planner import ssm_keep_clear, SSM_V2
+                    if SSM_V2['follow']:
+                        clear = ssm_keep_clear(self)
                 dist, pair = self.validator.robot_near_human(include_held=True)
                 away = self.validator.away
                 # 57/QĐ-DL: hold only if the next step brings the robot closer; a step away from the person goes on
@@ -422,17 +486,39 @@ class Episode:
             self.writer.add(self.env.render(self.review_camera, self.review_hw[1], self.review_hw[0]))
         self.tick += 1
 
+    def _caution_pause(self, nxt, last, paused):
+        """QD-DL-79: the simulated person waits while the robot is within pause_m of the arm and the next palm step
+        moves towards it (validator.away: arm -> robot), at most max_pause_s."""
+        c = CAUTION
+        if not c['enabled'] or self.task not in c['tasks'] or last is None or paused >= c['max_pause_s'] / DT:
+            return False
+        dist, pair = self.validator.robot_near_human(max_dist=float(c['pause_m']) + .05)
+        away = self.validator.away
+        if pair is None or away is None or dist >= float(c['pause_m']):
+            return False
+        step = np.asarray(nxt['palm'], float) - np.asarray(last['palm'], float)
+        return float(step @ away) > 0.
+
     def run(self, human_gen, robot_gen, done):
         """Drive both coroutines until `done()` (then settle 0.6 s), the robot ends, or max_ticks."""
         last_frame, robot_done_at = None, None
+        h_phase, h_tick = None, 0           # the person's last phase change (the 60-tick cutoff below counts from it)
+        pending, ended, paused = None, False, 0   # QD-DL-79 caution: next scripted frame, script over, ticks paused
         try:
             while self.tick < self.max_ticks:
-                try:
-                    last_frame = next(human_gen)
-                except HumanReachError as exc:
-                    self.human_failed = True; self.event('human_reach_timeout', detail=str(exc)); break
-                except StopIteration:
-                    pass
+                if pending is None and not ended:
+                    try:
+                        pending = next(human_gen)
+                    except HumanReachError as exc:
+                        self.human_failed = True; self.event('human_reach_timeout', detail=str(exc)); break
+                    except StopIteration:
+                        ended = True
+                if pending is not None and self._caution_pause(pending, last_frame, paused):
+                    if paused == 0:
+                        self.event('human_pauses_for_robot', phase=self.human_phase)
+                    paused += 1                     # QD-DL-79: hold the last palm command, the scripted step waits
+                elif pending is not None:
+                    last_frame, pending, paused = pending, None, 0
                 if last_frame is None:
                     raise RuntimeError('human script yielded nothing')
                 self.apply_human(last_frame)
@@ -448,7 +534,12 @@ class Episode:
                 self.step(command)
                 if done() and (robot_done_at is not None or self.phase == 'done') and self.tick - (robot_done_at or self.tick) >= 12:
                     break
-                if robot_done_at is not None and self.tick - robot_done_at >= 60:
+                if self.human_phase != h_phase:
+                    h_phase, h_tick = self.human_phase, self.tick
+                # 28/11 (W3 400002: the robot finished first and the run was cut 3 s later with two items still to pack): cut 60 ticks
+                # after the robot is done AND the person's scripted phase has not changed for 60 ticks (still working = not stuck);
+                # max_ticks (time_limit) bounds it either way
+                if robot_done_at is not None and self.tick - max(robot_done_at, h_tick) >= 60:
                     break
             else:
                 self.event('time_limit', max_ticks=self.max_ticks)
@@ -521,9 +612,12 @@ def move(start, end, duration, lift=0., motion=None, motion_scale=1., **kw):
     for i in range(1, n + 1):
         u = smooth(i / n)
         p = start + (end - start) * u + np.array([0., 0., lift * np.sin(np.pi * i / n)])
+        dev = None
         if motion is not None:
-            p = p + motion_scale * motion_deviation(motion, u)
-        yield {'palm': p, 'progress': u, **kw}
+            dev = motion_scale * motion_deviation(motion, u)
+            p = p + dev
+        # 75/QĐ-DL: start / goal / curvature let the episode move a scripted path onto the hand in use (variation v2)
+        yield {'palm': p, 'progress': u, 'start': start, 'goal': end, 'dev': dev, **kw}
 
 
 def move_path(pts, duration, shape='grasp', shape_from=None, phase='', **kw):
@@ -538,18 +632,27 @@ def move_path(pts, duration, shape='grasp', shape_from=None, phase='', **kw):
         idx = max(0, min(np.searchsorted(cum, d) - 1, len(pts) - 2))
         frac = (d - cum[idx]) / max(dists[idx], 1e-9)
         yield {'palm': pts[idx] + frac * (pts[idx + 1] - pts[idx]), 'progress': u, 'shape': shape,
-               'shape_from': shape_from, 'phase': phase, **kw}
+               'shape_from': shape_from, 'phase': phase, 'start': pts[0], 'goal': pts[-1], **kw}
+
+
+_REACTION = None     # 75/QĐ-DL (variation v2): callable -> seconds the person keeps holding after a wait is satisfied
+_START_REST, _CLOCK = None, None   # 75/QĐ-DL (user 25/11): the person does not move before _START_REST s (episode clock)
 
 
 def hold(palm, duration=None, until=None, **kw):
     n = 10**6 if duration is None else max(1, int(round(duration / DT)))
     for _ in range(n):
         if until is not None and until():
-            return
+            if _REACTION is not None:            # reaction delay: the person starts a moment after the robot event
+                for _ in range(int(round(_REACTION() / DT))):
+                    yield {'palm': np.asarray(palm, float), **kw}
+            break
+        yield {'palm': np.asarray(palm, float), **kw}
+    while _CLOCK is not None and _CLOCK() < _START_REST - 1e-9:     # start rest: keep still until the episode's rest is over
         yield {'palm': np.asarray(palm, float), **kw}
 
 
-HY_BANK = ROOT / 'outputs/human_motion/hymotion_ten_tasks_2026-10-30/hymotion_out'
+HY_BANK = ROOT / 'outputs/_inputs/human_motion/hymotion_ten_tasks_2026-10-30/hymotion_out'
 
 
 def hy_motion(ep, clip, sample=0, hand='right', bank=HY_BANK):
@@ -575,7 +678,7 @@ def carry(ep, obj, dest, start, dz=.035, lift=.08, reach_s=.9, carry_s=1.0, lowe
     # 68/QĐ-DL B.1: settle_hand NOT applied here yet (18/11): W1 cake0 lags 9-12 cm at the weld (same bug as C1), but
     # with settle_hand W2 block3 never settles (palm oscillates 3.7 cm/s in contact at 3.1 cm, 3/3 seeds
     # human_reach_failed) and W1 seed 300401 deadlocks (human yield_1 vs robot wait_place). Open, see
-    # outputs/diag/grasp_gap_1118/TABLE.md
+    # outputs/_archive/diag/grasp_gap_1118/TABLE.md
     ep.human_grasp(obj)
     # place with the REAL hand-to-object offset at the grasp (the smoothed palm lags its command; 55/QĐ-DL W3 fix)
     end = np.asarray(dest, float) + (np.asarray(ep.pose['palm'], float) - ep.pos(obj))
@@ -583,6 +686,16 @@ def carry(ep, obj, dest, start, dz=.035, lift=.08, reach_s=.9, carry_s=1.0, lowe
         yield from move(top, top + [0, 0, lift_first], .3, shape=shape, phase=phase + '_lift')
         top = top + [0, 0, lift_first]
     yield from move(top, end + [0, 0, lift], carry_s, lift=.03, shape=shape, phase=phase + '_move')
+    pw = STATION['human_place_wait']
+    if pw['enabled'] and ep.task in pw['tasks']:
+        # ADR-DL-03 (29/11): look before placing. A person does not lower a hand onto the spot the robot gripper is at (W1/W2
+        # wtest1: most contacts = the placing fingers going into the gripper in the shared tray); hold above it until the TCP
+        # is clear of the drop point, at most max_s (no deadlock: the robot's safety filter backs off from the arm)
+        above = end + [0, 0, lift]
+        clear = lambda: float(np.linalg.norm(ep.tcp()[:2] - end[:2])) > float(pw['radius_m'])
+        if not clear():                                  # only when blocked (hold(until=...) adds the v2 reaction delay)
+            ep.event('human_waits_to_place', obj=obj)
+            yield from hold(above, float(pw['max_s']), until=clear, shape=shape, phase=phase + '_wait')
     yield from move(end + [0, 0, lift], end, lower_s, shape=shape, phase=phase + '_place')
     ep.human_release(obj)
     yield from move(end, end + [0, 0, .06], .3, shape='relaxed', shape_from=shape, phase=phase + '_release')

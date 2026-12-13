@@ -2,7 +2,7 @@
 # (origin under the robot base, +x away from the robot, +y robot's left).
 sim:
   dataset: outputs/datasets/intent_act_late_v5
-  replay: outputs/pif/sim_replay/intent_act_late_v5   # `python -m pif.data.sim replay --code-commit b5d0c8e`
+  replay: outputs/_archive/pif/sim_replay/intent_act_late_v5   # `python -m pif.data.sim replay --code-commit b5d0c8e`
   # the dataset was collected with the code of b5d0c8e; with today's code the replay differs. 543/559 episodes
   # replay exactly; 16 T2 hand-overs keep frames, holding and keypoints (<= 7e-7) but the robot state drifts <= 0.0036:
   # accepted below this tolerance (the robot state is not a PIF input; below the 0.005 m keypoint noise augment).

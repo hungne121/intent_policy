@@ -144,6 +144,16 @@ def forecast_features(forecast: Tensor, valid: Tensor, tcp: Tensor, mean: Tensor
     return x * (valid > 0.5).to(x.dtype)[:, None, None, None]     # (5) mask
 
 
+def forecast_tensor(batch: dict, key: str, b: int, H: int, J: int, source: str = 'forecast') -> Tensor:
+    """(B, H, J, 3) world positions fed to the encoder. KT-27 ablation: 'current_pose' = observation.human_pose (the pose now)
+    repeated over the H horizons."""
+    if source == 'current_pose':
+        return batch['observation.human_pose'].float().reshape(b, 1, J, 3).expand(b, H, J, 3)
+    if source != 'forecast':
+        raise ValueError(f'forecast input {source!r}')
+    return batch[key].float().reshape(b, H, J, 3)
+
+
 class ForecastEncoder(nn.Module):
     """One transformer token z_H (B, 1, D) from the forecast; `set_stats` must be called before training."""
     n_tokens = 1
@@ -151,6 +161,7 @@ class ForecastEncoder(nn.Module):
     def __init__(self, dim_model: int, cfg: dict):
         super().__init__()
         self.H, self.J, self.dt = int(cfg['horizons']), int(cfg['joints']), float(cfg['dt_s'])
+        self.source = cfg.get('input', 'forecast')
         self.key, self.valid_key, self.state_key = cfg['key'], cfg['valid_key'], 'observation.state'
         self.fk = TcpFK(cfg['fk_chain'])
         self.register_buffer('pos_mean', torch.zeros(3))
@@ -178,7 +189,7 @@ class ForecastEncoder(nn.Module):
             raise RuntimeError('ForecastEncoder statistics not set (train: set_stats from the training split)')
         state = batch[self.state_key]
         b = state.shape[0]
-        fc = batch[self.key].float().reshape(b, self.H, self.J, 3)
+        fc = forecast_tensor(batch, self.key, b, self.H, self.J, getattr(self, 'source', 'forecast'))
         valid = batch[self.valid_key].float().reshape(b)
         tcp = self.fk(self.qpos(state))
         return forecast_features(fc, valid, tcp, self.pos_mean, self.pos_std, self.dt), valid
@@ -221,6 +232,7 @@ class StructuredForecastEncoder(nn.Module):
     def __init__(self, dim_model: int, cfg: dict):
         super().__init__()
         self.H, self.J, self.dt = int(cfg['horizons']), int(cfg['joints']), float(cfg['dt_s'])
+        self.source = cfg.get('input', 'forecast')
         self.n_tokens = self.H * self.J
         self.key, self.valid_key, self.state_key = cfg['key'], cfg['valid_key'], 'observation.state'
         self.fk = TcpFK(cfg['fk_chain'])
@@ -247,7 +259,7 @@ class StructuredForecastEncoder(nn.Module):
             raise RuntimeError('forecast statistics not set (train: set_stats from the training split)')
         state = batch[self.state_key]
         b = state.shape[0]
-        fc = batch[self.key].float().reshape(b, self.H, self.J, 3)
+        fc = forecast_tensor(batch, self.key, b, self.H, self.J, getattr(self, 'source', 'forecast'))
         valid = batch[self.valid_key].float().reshape(b)
         return forecast_features(fc, valid, self.fk(self.qpos(state)), self.pos_mean, self.pos_std, self.dt), valid
 

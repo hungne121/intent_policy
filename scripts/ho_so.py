@@ -44,7 +44,7 @@ CON_HIEU_LUC = {"hieu_luc", "da_sua"}
 QUAN_HE = ("thay", "sua", "bo", "can_cu", "lien_quan")
 TEN_QUAN_HE = {"thay": "thay", "sua": "sửa", "bo": "bãi bỏ", "can_cu": "căn cứ", "lien_quan": "liên quan"}
 # Tài liệu không cần vào sổ: thư mục luận văn và các tệp sinh tự động của hồ sơ.
-BO_QUA_TEP = re.compile(r"^docs/(thesis/|ho_so/du_thao/|ho_so/(README\.md|DOI_CHIEU\.md|[^/]+/MUC_LUC\.md)$)")
+BO_QUA_TEP = re.compile(r"^docs/(_archive/|thesis/|ho_so/du_thao/|ho_so/(README\.md|DOI_CHIEU\.md|[^/]+/MUC_LUC\.md)$)")
 DU_THAO = os.path.join(HS, "du_thao")
 
 
@@ -169,8 +169,8 @@ def kiem(so):
                     if not any(m in l for l in L):
                         loi.append(f"`{s}` không thấy mốc `{m}` trong `{noi}`")
         for m in v["moc_pif"]:
-            if not any(m in l for l in so.lines("docs/PIF.md") or []):
-                loi.append(f"`{s}` không thấy mốc `{m}` trong `docs/PIF.md`")
+            if not any(m in l for l in so.lines("docs/_archive/PIF.md") or []):
+                loi.append(f"`{s}` không thấy mốc `{m}` trong `docs/_archive/PIF.md`")
 
     # quan hệ
     bi = defaultdict(lambda: defaultdict(list))  # y -> quan hệ -> [x]
@@ -246,7 +246,7 @@ def kiem(so):
     # quyết định trong PIF chưa vào sổ
     moc_all = [m for v in so.vb for m in v["moc"] + v["moc_pif"]] + [b["moc"] for b in so.bo_qua]
     chua_so = []
-    for i, l in enumerate(so.lines("docs/PIF.md") or [], 1):
+    for i, l in enumerate(so.lines("docs/_archive/PIF.md") or [], 1):
         s = l.strip()
         la_qd = (s.startswith(("|", "**", "- **")) and "người dùng" in s.lower()) or "**Quyết định" in s
         if la_qd and not any(m in l for m in moc_all):

@@ -5,7 +5,7 @@ carry to the plate confirmed by the observed pointing ray once the hand is 22 cm
 import numpy as np
 
 from intent_policy.experts.base_expert import BaseExpert
-from intent_policy.scenarios.i2 import PLATES
+from intent_policy.scenarios.i2 import plates, SOURCE_XY
 from intent_policy.shared.sim_env import GRIP_OPEN, GRIP_CLOSED
 from intent_policy.shared.episode import select_pointed
 
@@ -15,6 +15,7 @@ class Expert(BaseExpert):
 
     def __init__(self, ep):
         super().__init__(ep)
+        self.PLATES = plates(ep)            # this episode's plates (75/QĐ-DL variation v2 layout), else nominal
         self.selected, self.observed, self.ready = None, [], 0
         self.anchor = None
 
@@ -23,7 +24,7 @@ class Expert(BaseExpert):
         ep = self.ep
         arm = ep.human.active
         ray = ep.human.keypoints(ep.pose, [arm + '_index_base', arm + '_index_tip'])
-        visible = select_pointed(ray[0], ray[1], PLATES, max_distance_m=.065, margin_m=.01)
+        visible = select_pointed(ray[0], ray[1], self.PLATES, max_distance_m=.065, margin_m=.01)
         self.observed = (self.observed + [visible])[-5:]
         if self.selected is None and len(self.observed) == 5 and self.observed[0] is not None and all(x == self.observed[0] for x in self.observed):
             self.selected = self.observed[0]; ep.event('target_observed', plate=self.selected)
@@ -40,8 +41,10 @@ class Expert(BaseExpert):
         if self.anchor is None:
             self.anchor = (ep.wrist() - shoulders, ep.tcp()); ep.event('forecast_follow_started')
         g = self.anchor[1] + np.r_[(future_rel - self.anchor[0])[:2], 0.]
-        xs = [v[0] for v in PLATES.values()]
-        return np.array([np.clip(g[0], min(xs), max(xs)), np.clip(g[1], -.11, .08), .80])
+        xs = [v[0] for v in self.PLATES.values()]
+        ylo = min(v[1] for v in self.PLATES.values())                      # plate row ... source tray (+ 2 cm), this episode's layout
+        yhi = .08 + (float((getattr(ep, 'layout', None) or {}).get('source', SOURCE_XY)[1]) - SOURCE_XY[1])
+        return np.array([np.clip(g[0], min(xs), max(xs)), np.clip(g[1], ylo, yhi), .80])
 
     phase_scale = {}          # 37/QĐ-HL: per-phase speed multiplier; empty = the collected-data behaviour
 
@@ -63,7 +66,7 @@ class Expert(BaseExpert):
                 yield ep.command_to(g, phase, grip, scale=self.phase_scale.get(phase, 1.0))
             else:
                 yield self.plan.follow_step(g, phase, grip)
-                if self.selected is not None and np.linalg.norm(ep.wrist() - PLATES[self.selected]) > .22:
+                if self.selected is not None and np.linalg.norm(ep.wrist() - self.PLATES[self.selected]) > .22:
                     return
 
     def run(self):
@@ -80,9 +83,9 @@ class Expert(BaseExpert):
         for cmd in ep.close_on('cake'):
             self.observe(); yield cmd
         yield from self.goto(np.r_[src[:2], .80], 'lift', GRIP_CLOSED, follow=self.forecast_mode)
-        yield from self.wait(lambda: self.selected is not None and np.linalg.norm(ep.wrist() - PLATES[self.selected]) > .22,
+        yield from self.wait(lambda: self.selected is not None and np.linalg.norm(ep.wrist() - self.PLATES[self.selected]) > .22,
                              'wait_target', GRIP_CLOSED)
-        plate = PLATES[self.selected]; ep.event('transport_start', plate=self.selected)
+        plate = self.PLATES[self.selected]; ep.event('transport_start', plate=self.selected)
         yield from self.goto(np.r_[plate[:2], .80], 'move_plate', GRIP_CLOSED)
         yield from self.goto(np.r_[plate[:2], .674], 'lower_plate', GRIP_CLOSED)
         for cmd in ep.open_gripper('release', ticks=20):
@@ -93,7 +96,7 @@ class Expert(BaseExpert):
     def success(self):
         ep = self.ep
         cake = ep.pos('cake')
-        ok = (self.selected is not None and np.all(np.abs(cake[:2] - PLATES[self.selected][:2]) < [.035, .03])
+        ok = (self.selected is not None and np.all(np.abs(cake[:2] - self.PLATES[self.selected][:2]) < [.035, .03])
               and ep.attached_name() is None and .63 < cake[2] < .71)
         return bool(ok), None if ok else 'cake_not_on_pointed_plate'
 
