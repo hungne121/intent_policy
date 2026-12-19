@@ -6,7 +6,12 @@
   P3 / P6 training: last 'step=' line of <W>/ft_<m>.log / abl_<v>.log
 Errors of failed jobs: <W>/errors.txt lines '<phase> <what>'. Current phase: <W>/PHASE.
 """
-import argparse, glob, json, os, time
+
+import argparse
+import glob
+import json
+import os
+import time
 from collections import defaultdict
 
 TASK = {'W1linger': 'W1', 'W3contest': 'W3'}
@@ -27,29 +32,38 @@ def lines(f):
 
 def snapshot(W, steps):
     ph = open(f'{W}/PHASE').read().strip() if os.path.exists(f'{W}/PHASE') else 'P0'
-    errs = defaultdict(int)                       # errors.txt: 'P2_x <model> <task>' or '<phase> <tag> <cell>'
+    errs = defaultdict(int)  # errors.txt: 'P2_x <model> <task>' or '<phase> <tag> <cell>'
     if os.path.exists(f'{W}/errors.txt'):
         for l in open(f'{W}/errors.txt'):
             p = l.split()
             if len(p) >= 3:
-                errs[(p[0], p[1], p[2]) if p[0].startswith('P2') else (p[0], '_'.join(p[1].split('_')[:2]), cell_task(p[2]))] += 1
+                errs[
+                    (p[0], p[1], p[2])
+                    if p[0].startswith('P2')
+                    else (p[0], '_'.join(p[1].split('_')[:2]), cell_task(p[2]))
+                ] += 1
     out = []
     jf = f'{W}/jobs_{ph}.txt'
     if ph.startswith('P2') and os.path.exists(jf):
         agg = defaultdict(lambda: dict(done=0, total=0, takeover=0, accepted=0, expert_failed=0))
         for l in open(jf):
             m, t, s0, n, mode = l.strip().split('|')
-            a = agg[(m, t)]; a['total'] += int(n)
+            a = agg[(m, t)]
+            a['total'] += int(n)
             for f in glob.glob(f'{W}/dag/{m}/{t}_{s0}/collection_reports/*.jsonl'):
                 for r in open(f):
                     if not r.strip():
                         continue
-                    r = json.loads(r); a['done'] += 1
+                    r = json.loads(r)
+                    a['done'] += 1
                     a['takeover'] += r.get('status') in ('accepted', 'rejected', 'expert_failed')
-                    a['accepted'] += r.get('status') == 'accepted'; a['expert_failed'] += r.get('status') == 'expert_failed'
+                    a['accepted'] += r.get('status') == 'accepted'
+                    a['expert_failed'] += r.get('status') == 'expert_failed'
         for (m, t), a in sorted(agg.items()):
             e = a['expert_failed'] + errs.get((ph, m, t), 0)
-            out.append(f"phase={ph} model={m} task={t} done={a['done']}/{a['total']} takeover={a['takeover']} accepted={a['accepted']} errors={e}")
+            out.append(
+                f"phase={ph} model={m} task={t} done={a['done']}/{a['total']} takeover={a['takeover']} accepted={a['accepted']} errors={e}"
+            )
     elif os.path.exists(jf) and ph in ('P1', 'P4', 'P5', 'P6'):
         agg = defaultdict(lambda: [0, 0])
         for l in open(jf):
@@ -67,14 +81,19 @@ def snapshot(W, steps):
                 last = l.split()[0]
         if last or ph in ('P3', 'P6'):
             fin = 'TRAIN_FINISHED' in open(f, errors='replace').read()
-            out.append(f"phase={ph} train={os.path.basename(f)[:-4]} {last or 'step=0'}/{steps} {'finished' if fin else 'running'} "
-                       f"errors={sum(1 for l in open(f, errors='replace') if 'Traceback' in l)}")
+            out.append(
+                f"phase={ph} train={os.path.basename(f)[:-4]} {last or 'step=0'}/{steps} {'finished' if fin else 'running'} "
+                f"errors={sum(1 for l in open(f, errors='replace') if 'Traceback' in l)}"
+            )
     return ph, out
 
 
 def main():
-    p = argparse.ArgumentParser(); p.add_argument('--w', default='/workspace'); p.add_argument('--every', type=int, default=60)
-    p.add_argument('--steps', type=int, default=20000); p.add_argument('--once', action='store_true')
+    p = argparse.ArgumentParser()
+    p.add_argument('--w', default='/workspace')
+    p.add_argument('--every', type=int, default=60)
+    p.add_argument('--steps', type=int, default=20000)
+    p.add_argument('--once', action='store_true')
     a = p.parse_args()
     while True:
         ph, out = snapshot(a.w, a.steps)

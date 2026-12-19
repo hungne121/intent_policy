@@ -13,6 +13,7 @@ self-attention and the decoder's cross-attention, policies/intent_act.py) replac
 training drops all intent tokens with p_drop_all and each token with p_drop_token; human_present = 0 masks HUMAN and
 MOTION; `keep` (evaluation ablations) masks the tokens not kept.
 """
+
 import math
 
 import torch
@@ -22,8 +23,21 @@ TOKENS_V32 = ('human', 'sem', 'target', 'c_target', 'time', 'motion')
 
 
 class IntentEncoderV32(nn.Module):
-    def __init__(self, d, n_targets, n_who, n_phases, n_gestures, n_waypoints, n_joints, hand_hist, kp_dim=3,
-                 n_fourier=6, tte_max=3.0, target_init_std=0.02):
+    def __init__(
+        self,
+        d,
+        n_targets,
+        n_who,
+        n_phases,
+        n_gestures,
+        n_waypoints,
+        n_joints,
+        hand_hist,
+        kp_dim=3,
+        n_fourier=6,
+        tte_max=3.0,
+        target_init_std=0.02,
+    ):
         """`target_init_std`: initial std of E_target and `committed`. 0.02 (D0) left the target identity 20-40 times
         smaller than the type embedding (N(0,1)); 1.0 gives them the type embedding's scale (§5.3 F1)."""
         super().__init__()
@@ -56,7 +70,7 @@ class IntentEncoderV32(nn.Module):
     def _time_feat(self, tte, tte_std):
         x = tte.clamp(0, self.tte_max) / self.tte_max
         k = torch.arange(self.n_fourier, device=x.device, dtype=x.dtype)
-        ang = (2.0 ** k) * math.pi * x
+        ang = (2.0**k) * math.pi * x
         return torch.cat([x, ang.sin(), ang.cos(), tte_std.clamp(0, self.tte_max) / self.tte_max], dim=-1)
 
     @staticmethod
@@ -132,7 +146,9 @@ class IntentEncoderUnified(nn.Module):
     def __init__(self, d, n_targets, n_gestures, hold_classes=(4,)):
         super().__init__()
         self.K = n_targets
-        self.hold_idx = list(hold_classes)            # contract p_gesture order: rest, point, reach, palm_up, palm_forward, withdraw
+        self.hold_idx = list(
+            hold_classes
+        )  # contract p_gesture order: rest, point, reach, palm_up, palm_forward, withdraw
         if max(self.hold_idx) >= n_gestures:
             raise ValueError(f'hold classes {self.hold_idx} outside the {n_gestures} gesture classes')
         self.E_u = nn.Parameter(torch.randn(n_targets + 1, d))
@@ -142,7 +158,7 @@ class IntentEncoderUnified(nn.Module):
     def n_tokens(self) -> int:
         return 1
 
-    def set_stats(self, *args, **kwargs) -> None:     # nothing to normalise
+    def set_stats(self, *args, **kwargs) -> None:  # nothing to normalise
         return None
 
     @staticmethod

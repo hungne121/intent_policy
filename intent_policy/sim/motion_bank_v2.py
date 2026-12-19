@@ -9,22 +9,24 @@ motion of its kind, warped so it starts at p0 and ends at p1 (motion warping: Wi
 SIGGRAPH 1995; the offsets are blended in with the motion's own progress) and replayed over the scripted duration
 (its own speed profile kept, uniformly time-scaled).
 """
+
 from __future__ import annotations
-from pathlib import Path
-from dataclasses import dataclass
+
 import hashlib
 import json
+from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
 from intent_policy.sim.base_env import ROOT
 
-SMPL_TO_WORLD = np.array([[0, 0, -1], [-1, 0, 0], [0, 1, 0]], float)   # = scripts/build_human_asset.py
+SMPL_TO_WORLD = np.array([[0, 0, -1], [-1, 0, 0], [0, 1, 0]], float)  # = scripts/build_human_asset.py
 PELVIS, L_HIP, R_HIP, HEAD, R_WRIST = 0, 1, 2, 15, 21
-FEET = (7, 8, 10, 11)                   # SMPL-H L/R ankle, L/R foot
-R_HAND_BASES = (40, 43, 46, 49)        # SMPL-H right Index1 / Middle1 / Pinky1 / Ring1 (37 + 3k)
-STILL_FRACTION = 0.10                   # motion = palm speed above 10 % of the clip's peak
-FPS = 30.0                              # HY-Motion output rate (hymotion/pipeline/motion_diffusion.py)
+FEET = (7, 8, 10, 11)  # SMPL-H L/R ankle, L/R foot
+R_HAND_BASES = (40, 43, 46, 49)  # SMPL-H right Index1 / Middle1 / Pinky1 / Ring1 (37 + 3k)
+STILL_FRACTION = 0.10  # motion = palm speed above 10 % of the clip's peak
+FPS = 30.0  # HY-Motion output rate (hymotion/pipeline/motion_diffusion.py)
 
 
 def rot_z(a: float) -> np.ndarray:
@@ -32,8 +34,9 @@ def rot_z(a: float) -> np.ndarray:
     return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
-def to_scene(k3d: np.ndarray, pelvis_world: np.ndarray, facing_deg: float, floor_z: float = 0.0,
-             height: float | None = None) -> np.ndarray:
+def to_scene(
+    k3d: np.ndarray, pelvis_world: np.ndarray, facing_deg: float, floor_z: float = 0.0, height: float | None = None
+) -> np.ndarray:
     """k3d [L, 52, 3] (HY-Motion axes, Y up) -> world [L, 52, 3]: mannequin axes, scaled to `height` (feet -> head
     joint of the first frame; the generated people are ~1.5 m between those joints), first-frame facing turned to
     `facing_deg` (world yaw of the facing direction), first-frame pelvis on `pelvis_world` (x, y), feet on `floor_z`
@@ -44,8 +47,8 @@ def to_scene(k3d: np.ndarray, pelvis_world: np.ndarray, facing_deg: float, floor
         w = w * (height / (w[0, HEAD, 2] - feet))
         feet = w[0, list(FEET), 2].min()
     w[..., 2] += floor_z - feet
-    hips = w[0, R_HIP] - w[0, L_HIP]                      # the person's right; facing = up x right (mannequin: right
-    face = np.cross([0.0, 0.0, 1.0], hips)                #   = +Y, facing -X)
+    hips = w[0, R_HIP] - w[0, L_HIP]  # the person's right; facing = up x right (mannequin: right
+    face = np.cross([0.0, 0.0, 1.0], hips)  #   = +Y, facing -X)
     face[2] = 0.0
     yaw0 = np.arctan2(face[1], face[0])
     w = w @ rot_z(np.radians(facing_deg) - yaw0).T
@@ -121,8 +124,8 @@ def rest_ends(path: np.ndarray, accel: float, fps: float = FPS) -> np.ndarray:
     S = np.r_[0.0, np.cumsum(ds)]
     if len(path) < 3 or S[-1] < 1e-6:
         return path
-    v = np.r_[ds[0], (ds[:-1] + ds[1:]) / 2, ds[-1]] * fps          # the path's own speed at each sample
-    cap = np.sqrt(2.0 * accel * np.minimum(S, S[-1] - S))            # can start from / stop at rest
+    v = np.r_[ds[0], (ds[:-1] + ds[1:]) / 2, ds[-1]] * fps  # the path's own speed at each sample
+    cap = np.sqrt(2.0 * accel * np.minimum(S, S[-1] - S))  # can start from / stop at rest
     vn = np.maximum(np.minimum(v, cap), 1e-4)
     t = np.r_[0.0, np.cumsum(ds / np.maximum((vn[:-1] + vn[1:]) / 2, 1e-4))]
     n = max(2, int(np.ceil(t[-1] * fps)) + 1)
@@ -133,9 +136,19 @@ def rest_ends(path: np.ndarray, accel: float, fps: float = FPS) -> np.ndarray:
 class MotionBank:
     """Palm motions per library key (prompt) from the npz files of gen_motions.py, in the scene's frame."""
 
-    def __init__(self, folder: str | Path, pelvis_world, facing_deg: float, floor_z: float, height: float,
-                 *, hand: str = 'right', split_manifest: str | Path | None = None, split: str | None = None,
-                 tails: bool = False):
+    def __init__(
+        self,
+        folder: str | Path,
+        pelvis_world,
+        facing_deg: float,
+        floor_z: float,
+        height: float,
+        *,
+        hand: str = 'right',
+        split_manifest: str | Path | None = None,
+        split: str | None = None,
+        tails: bool = False,
+    ):
         self.motions: dict[str, list[np.ndarray]] = {}
         self.records: dict[str, list[MotionRecord]] = {}
         if (split_manifest is None) != (split is None):
@@ -148,7 +161,7 @@ class MotionBank:
                 raise ValueError(f'No clips assigned to split {split}')
         for f in sorted((ROOT / folder).glob('*.npz')):
             with np.load(f, allow_pickle=False) as raw:
-                k3d = raw['keypoints3d']                # [B, L, 52, 3]
+                k3d = raw['keypoints3d']  # [B, L, 52, 3]
                 if k3d.ndim != 4 or k3d.shape[2:] != (52, 3) or not np.isfinite(k3d).all():
                     raise ValueError(f'Invalid skeleton array: {f}')
                 fps = float(raw['fps']) if 'fps' in raw else FPS
@@ -167,11 +180,30 @@ class MotionBank:
                 skeleton = to_scene(k3d[b], pelvis_world, facing_deg, floor_z, height)
                 palm = palm_path(skeleton, hand)
                 for a, z in segment_ranges(palm, tails=tails):
-                    records.append(MotionRecord(palm[a:z], dict(clip_id=cid, file=str(f), file_sha256=file_hash,
-                        sample_index=b, generation_seed=seed_values[b], start_frame=a, end_frame_exclusive=z,
-                        fps=fps, hand=hand, split=split, scene_transform=dict(
-                            pelvis_world=np.asarray(pelvis_world).tolist(), facing_deg=float(facing_deg),
-                            floor_z=float(floor_z), height=float(height))), skeleton[a:z]))
+                    records.append(
+                        MotionRecord(
+                            palm[a:z],
+                            dict(
+                                clip_id=cid,
+                                file=str(f),
+                                file_sha256=file_hash,
+                                sample_index=b,
+                                generation_seed=seed_values[b],
+                                start_frame=a,
+                                end_frame_exclusive=z,
+                                fps=fps,
+                                hand=hand,
+                                split=split,
+                                scene_transform=dict(
+                                    pelvis_world=np.asarray(pelvis_world).tolist(),
+                                    facing_deg=float(facing_deg),
+                                    floor_z=float(floor_z),
+                                    height=float(height),
+                                ),
+                            ),
+                            skeleton[a:z],
+                        )
+                    )
             self.records[f.stem] = records
             self.motions[f.stem] = [r.path for r in records]
 

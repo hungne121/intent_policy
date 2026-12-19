@@ -1,14 +1,15 @@
 """W1 expert (Cowork): put one can in each receiving tray. 57/QĐ-DL: the expert only lists the valid remaining
 operations (take the next can; put the held can in any tray still without one); when, where and in which order is
 decided by the shared Predictive Minimum-Interruption Avoidance (`shared/predictive_avoidance.py`)."""
+
 import numpy as np
 
 from intent_policy.experts.base_expert import BaseExpert
-from intent_policy.scenarios.w1 import can_spot, CAN_Z, in_tray
-from intent_policy.shared.sim_env import TRAVEL_Z, GRASP_DZ
+from intent_policy.scenarios.w1 import CAN_Z, can_spot, in_tray
 from intent_policy.shared.predictive_avoidance import PredictiveAvoider, pick_op, place_op
+from intent_policy.shared.sim_env import GRASP_DZ, TRAVEL_Z
 
-HOME = np.array([.40, .05, .82])
+HOME = np.array([0.40, 0.05, 0.82])
 
 
 class Expert(BaseExpert):
@@ -26,8 +27,17 @@ class Expert(BaseExpert):
         free = [t for t in ('L', 'R') if not self.has_can(t)]
         held = ep.attached_name()
         if held is not None:
-            return [place_op(ep, f'place:{held}:{t}', np.r_[can_spot(ep, t), CAN_Z + .024], TRAVEL_Z,
-                             {'name': 'can_placed', 'can': held, 'tray': t}, claim=f'tray_{t}') for t in free]
+            return [
+                place_op(
+                    ep,
+                    f'place:{held}:{t}',
+                    np.r_[can_spot(ep, t), CAN_Z + 0.024],
+                    TRAVEL_Z,
+                    {'name': 'can_placed', 'can': held, 'tray': t},
+                    claim=f'tray_{t}',
+                )
+                for t in free
+            ]
         cans = [f'can{k}' for k in range(2) if not any(in_tray(ep, f'can{k}', t) for t in ('L', 'R'))]
         return [pick_op(ep, cans[0], TRAVEL_Z, GRASP_DZ)] if cans and free else []
 
@@ -37,7 +47,7 @@ class Expert(BaseExpert):
     def run(self):
         ep = self.ep
         yield from self.avoid.run(self)
-        yield from self.avoid.go_home(HOME)          # ADR-DL-03: home move through the safety filter
+        yield from self.avoid.go_home(HOME)  # ADR-DL-03: home move through the safety filter
         ep.phase = 'done'
 
     def success(self):

@@ -4,6 +4,7 @@ The head is intentionally tiny (a linear layer, optionally a one-hidden-layer ML
 each ACT decoder token (one per chunk step) to 9 logits, so the restricted head keeps ACT's
 action chunking: logits have shape (B, chunk_size, 9).
 """
+
 from torch import Tensor, nn
 
 from intent_policy.sim.restricted_action import NUM_RESTRICTED_ACTIONS

@@ -1,4 +1,5 @@
 """Closed-loop eval (12/QĐ-HL, 08/QĐ-KT): the env observation equals the recorded features, key mapping, seed guard."""
+
 import numpy as np
 import pytest
 
@@ -13,22 +14,29 @@ class _Capture(LeRobotRecorder):
     same moment (observation at t, before the physics step)."""
 
     def __init__(self):
-        self.cameras, self.image_hw, self.frames, self.task_string = list(CFG['cameras']), tuple(CFG['image_hw']), 0, 'I2'
+        self.cameras, self.image_hw, self.frames, self.task_string = (
+            list(CFG['cameras']),
+            tuple(CFG['image_hw']),
+            0,
+            'I2',
+        )
         self.pairs = []
         self.ds = self
 
-    def add_frame(self, ep, action=None):          # called by Episode.step as recorder.add_frame(ep, command)
-        if action is None:                         # LeRobot dataset stub
-            self.pairs[-1].insert(0, ep); return
+    def add_frame(self, ep, action=None):  # called by Episode.step as recorder.add_frame(ep, command)
+        if action is None:  # LeRobot dataset stub
+            self.pairs[-1].insert(0, ep)
+            return
         self.pairs.append([policy_observation(ep, self.cameras, self.image_hw)])
         LeRobotRecorder.add_frame(self, ep, action)
 
 
 def test_observation_equals_recorded_frame():
-    from intent_policy.shared.episode import Episode
-    from intent_policy.shared.manicast_adapter import load_predictor
     from intent_policy.experts import expert_class
     from intent_policy.scenarios import scenario
+    from intent_policy.shared.episode import Episode
+    from intent_policy.shared.manicast_adapter import load_predictor
+
     sc = scenario('I2')
     scene, positions, xml, info = sc.build(300800)
     rec = _Capture()
@@ -48,12 +56,15 @@ def test_observation_equals_recorded_frame():
 
 def test_policy_batch_keys():
     h, w = CFG['image_hw']
-    obs = {'pixels': {c: np.full((h, w, 3), 255, np.uint8) for c in CFG['cameras']},
-           'agent_pos': np.arange(13, dtype=np.float32), 'human_forecast': np.zeros(180, np.float32),
-           'forecast_valid': np.ones(1, np.float32)}
+    obs = {
+        'pixels': {c: np.full((h, w, 3), 255, np.uint8) for c in CFG['cameras']},
+        'agent_pos': np.arange(13, dtype=np.float32),
+        'human_forecast': np.zeros(180, np.float32),
+        'forecast_valid': np.ones(1, np.float32),
+    }
     b = to_policy_batch(obs, 'I2')
     for c in CFG['cameras']:
-        assert b[f'observation.images.{c}'].shape == (1, 3, h, w) and float(b[f'observation.images.{c}'].max()) == 1.
+        assert b[f'observation.images.{c}'].shape == (1, 3, h, w) and float(b[f'observation.images.{c}'].max()) == 1.0
     assert b['observation.state'].shape == (1, 13) and b['observation.human_forecast'].shape == (1, 180)
     assert b['observation.forecast_valid'].shape == (1, 1) and b['task'] == ['I2']
 

@@ -1,14 +1,16 @@
 """M* (19/QĐ-HL): structured forecast encoder, KL isolation, decision-aware loss, decision windows, diagnostics."""
+
+from pathlib import Path
+
 import numpy as np
 import torch
 import yaml
-
-from intent_policy.policies.decision_windows import decision_mask, episode_windows
-from intent_policy.policies.hri_act import HRIACTConfig, HRIACTPolicy
-from intent_policy.policies.forecast_token import ur3e_tcp_chain
-from test_step2_forecast_token import B, CAMS, SMALL, batch
 from lerobot.configs.types import FeatureType, PolicyFeature
-from pathlib import Path
+from test_step2_forecast_token import CAMS, SMALL, B, batch
+
+from intent_policy.policies.decision_windows import decision_mask
+from intent_policy.policies.forecast_token import ur3e_tcp_chain
+from intent_policy.policies.hri_act import HRIACTConfig, HRIACTPolicy
 
 ROOT = Path(__file__).resolve().parents[1]
 CFG = yaml.safe_load((ROOT / 'configs/policy/m_star.yaml').read_text())
@@ -17,12 +19,23 @@ CFG = yaml.safe_load((ROOT / 'configs/policy/m_star.yaml').read_text())
 def mstar(**over):
     inputs = {k: PolicyFeature(FeatureType.VISUAL, (3, 32, 32)) for k in CAMS}
     inputs['observation.state'] = PolicyFeature(FeatureType.STATE, (13,))
-    kw = dict(SMALL, device='cpu', push_to_hub=False, use_forecast=True, forecast_fk_chain=ur3e_tcp_chain(), forecast_hidden_dim=16,
-              forecast_arch='structured_transformer', forecast_in_cvae=False, forecast_n_layers=1,
-              decision_loss=dict(enabled=True, alpha=2.0, event_windows={}))
+    kw = dict(
+        SMALL,
+        device='cpu',
+        push_to_hub=False,
+        use_forecast=True,
+        forecast_fk_chain=ur3e_tcp_chain(),
+        forecast_hidden_dim=16,
+        forecast_arch='structured_transformer',
+        forecast_in_cvae=False,
+        forecast_n_layers=1,
+        decision_loss=dict(enabled=True, alpha=2.0, event_windows={}),
+    )
     kw.update(over)
     torch.manual_seed(0)
-    p = HRIACTPolicy(HRIACTConfig(input_features=inputs, output_features={'action': PolicyFeature(FeatureType.ACTION, (7,))}, **kw))
+    p = HRIACTPolicy(
+        HRIACTConfig(input_features=inputs, output_features={'action': PolicyFeature(FeatureType.ACTION, (7,))}, **kw)
+    )
     p.set_forecast_stats([0.3, -0.2, 0.9], [0.2, 0.3, 0.1], np.zeros(6), np.ones(6))
     return p
 
@@ -31,8 +44,18 @@ def test_yaml_matches_config_fields():
     for k in CFG:
         assert k in ('type', 'train_data', 'diagnostics') or k in HRIACTConfig.__dataclass_fields__, k
     m1 = yaml.safe_load((ROOT / 'configs/policy/m1.yaml').read_text())
-    same = ['dim_model', 'n_heads', 'dim_feedforward', 'n_encoder_layers', 'n_decoder_layers', 'kl_weight', 'chunk_size', 'optimizer_lr', 'train_data']
-    assert all(CFG[k] == m1[k] for k in same)                         # M* vs M1: same ACT, budget, data
+    same = [
+        'dim_model',
+        'n_heads',
+        'dim_feedforward',
+        'n_encoder_layers',
+        'n_decoder_layers',
+        'kl_weight',
+        'chunk_size',
+        'optimizer_lr',
+        'train_data',
+    ]
+    assert all(CFG[k] == m1[k] for k in same)  # M* vs M1: same ACT, budget, data
 
 
 def test_structured_tokens_and_kl_isolation():
@@ -48,6 +71,7 @@ def test_structured_tokens_and_kl_isolation():
     b['observation.forecast_valid'] = torch.ones(B, 1)
     p.model.training = True
     from lerobot.utils.constants import OBS_IMAGES
+
     b[OBS_IMAGES] = [b[k] for k in p.config.image_features]
     _, (mu, ls) = p.model(b)
     (-0.5 * (1 + ls - mu.pow(2) - ls.exp())).sum(-1).mean().backward()
@@ -93,15 +117,24 @@ def test_gradient_reaches_forecast_encoder_and_diagnostics():
 
 def test_decision_windows():
     w = CFG['decision_loss']['event_windows']
-    meta = {0: dict(task_name='I3', events=[dict(event='human_motion_onset', t=1.0), dict(event='switch_observed', t=4.0),
-                                            dict(event='pointing_confirmed', t=6.0)], fault_start=None),
-            1: dict(task_name='C4', events=[], fault_start=2.0, fault_end=3.0)}
+    meta = {
+        0: dict(
+            task_name='I3',
+            events=[
+                dict(event='human_motion_onset', t=1.0),
+                dict(event='switch_observed', t=4.0),
+                dict(event='pointing_confirmed', t=6.0),
+            ],
+            fault_start=None,
+        ),
+        1: dict(task_name='C4', events=[], fault_start=2.0, fault_end=3.0),
+    }
     t = np.arange(0, 8, 0.5)
     ep = np.r_[np.zeros(len(t)), np.ones(len(t))].astype(int)
     m, share = decision_mask(ep, np.r_[t, t], meta, w)
-    m0, m1 = m[:len(t)], m[len(t):]
-    assert m0[t == 1.0][0] and m0[t == 2.0][0] and not m0[t == 2.5][0]            # onset [1, 2]
-    assert m0[t == 3.0][0] and m0[t == 5.0][0]             # switch [3, 5]
-    assert m0[t == 6.0][0] and not m0[t == 6.5][0] and not m0[t == 2.5][0]        # pre-commit [5, 6]
-    assert m1[(t >= 2) & (t <= 4)].all() and not m1[t == 4.5][0]                  # N5 fault [2, 3 + 1]
+    m0, m1 = m[: len(t)], m[len(t) :]
+    assert m0[t == 1.0][0] and m0[t == 2.0][0] and not m0[t == 2.5][0]  # onset [1, 2]
+    assert m0[t == 3.0][0] and m0[t == 5.0][0]  # switch [3, 5]
+    assert m0[t == 6.0][0] and not m0[t == 6.5][0] and not m0[t == 2.5][0]  # pre-commit [5, 6]
+    assert m1[(t >= 2) & (t <= 4)].all() and not m1[t == 4.5][0]  # N5 fault [2, 3 + 1]
     assert set(share) == {'I3', 'C4', 'all'}

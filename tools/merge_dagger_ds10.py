@@ -8,6 +8,7 @@ Usage:
         --dagger /workspace/dagger_r1/hrc_forecast \\
         --out /workspace/train_set_dag_r1
 """
+
 import argparse
 import json
 import shutil
@@ -22,14 +23,26 @@ def read_sidecar(root: Path) -> list[dict]:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--orig', type=Path, required=True, help='Original train_set_full root (contains D_forecast/{train,val})')
-    ap.add_argument('--dagger', type=Path, nargs='+', required=True, help='One or more DAgger hrc_forecast dataset roots')
+    ap.add_argument(
+        '--orig', type=Path, required=True, help='Original train_set_full root (contains D_forecast/{train,val})'
+    )
+    ap.add_argument(
+        '--dagger', type=Path, nargs='+', required=True, help='One or more DAgger hrc_forecast dataset roots'
+    )
     ap.add_argument('--out', type=Path, required=True, help='Output merged train_set root')
-    ap.add_argument('--keep', type=Path, default=None,
-                    help='50/QĐ-HL: JSON {dagger_root: [episode_index, ...]}; for a listed root only these accepted episodes are merged '
-                         '(the per-task quota of 39/QĐ-HL, taken in seed order)')
-    ap.add_argument('--dataset', default='D_forecast', choices=['D_forecast', 'D_observed'],
-                    help='KT-27 (12/12): D_observed for R-ACT (takeovers recorded by the reactive expert into hrc_observed)')
+    ap.add_argument(
+        '--keep',
+        type=Path,
+        default=None,
+        help='50/QĐ-HL: JSON {dagger_root: [episode_index, ...]}; for a listed root only these accepted episodes are merged '
+        '(the per-task quota of 39/QĐ-HL, taken in seed order)',
+    )
+    ap.add_argument(
+        '--dataset',
+        default='D_forecast',
+        choices=['D_forecast', 'D_observed'],
+        help='KT-27 (12/12): D_observed for R-ACT (takeovers recorded by the reactive expert into hrc_observed)',
+    )
     a = ap.parse_args()
     keep_map = {str(Path(k).resolve()): set(v) for k, v in json.loads(a.keep.read_text()).items()} if a.keep else {}
 
@@ -92,10 +105,16 @@ def main():
     for fn in ('stats.json', 'stats_source.json'):
         if (tr_orig / 'meta' / fn).exists():
             shutil.copy(tr_orig / 'meta' / fn, d_fc / 'train/meta' / fn)
-    (d_fc / 'train/meta/stats_source.json').write_text(json.dumps({
-        'note': 'copied from original train root (fine-tune preserves checkpoint normalisation)',
-        'original': str(tr_orig),
-    }, indent=2) + '\n')
+    (d_fc / 'train/meta/stats_source.json').write_text(
+        json.dumps(
+            {
+                'note': 'copied from original train root (fine-tune preserves checkpoint normalisation)',
+                'original': str(tr_orig),
+            },
+            indent=2,
+        )
+        + '\n'
+    )
 
     if (a.orig / 'manifest.jsonl').exists():
         (a.out / 'manifest.jsonl').write_text((a.orig / 'manifest.jsonl').read_text())

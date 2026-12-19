@@ -4,6 +4,7 @@ Moved from intent_policy/experts/human_paced.py (pace estimate, Cartesian follow
 The IK is `ManipulationEnv.solve_ik` (damped least squares); the joint position servo is the MuJoCo actuator.
 The training `action` is the joint position target + gripper command sent to the servo by `CartesianController`.
 """
+
 import numpy as np
 
 from intent_policy.shared.sim_env import CONTROL, INTENT
@@ -47,10 +48,10 @@ def robot_travel_speed(human_speed_m_s: float, max_speed_m_s: float = 0.34) -> f
     return float(np.clip(0.10 + 0.85 * max(0.0, human_speed_m_s), 0.14, max_speed_m_s))
 
 
-def travel_ticks(distance_m: float, human_speed_m_s: float, dt: float,
-                 minimum: int = 8, max_speed_m_s: float = 0.34) -> int:
-    return max(minimum, int(np.ceil(max(0.0, distance_m) /
-                                     (robot_travel_speed(human_speed_m_s, max_speed_m_s) * dt))))
+def travel_ticks(
+    distance_m: float, human_speed_m_s: float, dt: float, minimum: int = 8, max_speed_m_s: float = 0.34
+) -> int:
+    return max(minimum, int(np.ceil(max(0.0, distance_m) / (robot_travel_speed(human_speed_m_s, max_speed_m_s) * dt))))
 
 
 class HumanPace:
@@ -61,31 +62,33 @@ class HumanPace:
     Once the human holds/withdraws, keep a bounded recent work pace so placement
     does not freeze merely because the human has stopped giving the instruction.
     """
-    def __init__(self, dt=.05, ratio=float(INTENT['follow_speed_ratio'])):
+
+    def __init__(self, dt=0.05, ratio=float(INTENT['follow_speed_ratio'])):
         self.dt = float(dt)
         self.ratio = float(ratio)
-        self.filtered = 0.
-        self.recent = .16
+        self.filtered = 0.0
+        self.recent = 0.16
         self.active = False
 
-    def update(self, observed, forecast=0.):
-        observed = max(0., float(observed))
-        forecast = max(0., float(forecast))
-        estimate = min(observed, .8 * observed + .2 * forecast) if forecast > 0 else observed
-        self.filtered += (1. - np.exp(-self.dt / .12)) * (estimate - self.filtered)
-        self.active = observed > .015
-        if observed > .06:
-            self.recent = float(np.clip(.85 * self.recent + .15 * self.ratio * self.filtered, .14, .24))
+    def update(self, observed, forecast=0.0):
+        observed = max(0.0, float(observed))
+        forecast = max(0.0, float(forecast))
+        estimate = min(observed, 0.8 * observed + 0.2 * forecast) if forecast > 0 else observed
+        self.filtered += (1.0 - np.exp(-self.dt / 0.12)) * (estimate - self.filtered)
+        self.active = observed > 0.015
+        if observed > 0.06:
+            self.recent = float(np.clip(0.85 * self.recent + 0.15 * self.ratio * self.filtered, 0.14, 0.24))
         return self.speed()
 
-    def speed(self, cap=.24, following=False):
+    def speed(self, cap=0.24, following=False):
         desired = self.ratio * self.filtered if following and self.active else self.recent
-        return float(np.clip(desired, .008 if following else .04, cap))
+        return float(np.clip(desired, 0.008 if following else 0.04, cap))
 
 
 class CartesianFollower:
     """Continuous Cartesian setpoint with bounded speed and acceleration."""
-    def __init__(self, dt=.05, acceleration=.65):
+
+    def __init__(self, dt=0.05, acceleration=0.65):
         self.dt = float(dt)
         self.acceleration = float(acceleration)
         self.velocity = np.zeros(3)
@@ -96,16 +99,16 @@ class CartesianFollower:
         if self.position is None:
             self.position = actual.copy()
         lag = self.position - actual
-        if np.linalg.norm(lag) > .04:
-            self.position = actual + lag * (.04 / np.linalg.norm(lag))
+        if np.linalg.norm(lag) > 0.04:
+            self.position = actual + lag * (0.04 / np.linalg.norm(lag))
         current = self.position
         delta = goal - current
         distance = float(np.linalg.norm(delta))
-        if distance < .0005:
-            self.velocity *= .5
+        if distance < 0.0005:
+            self.velocity *= 0.5
             self.position = goal.copy()
             return self.position.copy()
-        target_speed = min(max(0., float(speed)), np.sqrt(2 * self.acceleration * distance))
+        target_speed = min(max(0.0, float(speed)), np.sqrt(2 * self.acceleration * distance))
         desired = delta / distance * target_speed
         change = desired - self.velocity
         norm = np.linalg.norm(change)
@@ -121,15 +124,14 @@ class CartesianFollower:
         return self.position.copy()
 
 
-
 class CartesianController:
     """TCP reference -> bounded Cartesian setpoint -> DLS IK -> joint target action [6 joints + gripper]."""
 
     def __init__(self, env, dt):
         self.env = env
         self.follower = CartesianFollower(dt, acceleration=WORK_ACCEL)
-        self.reference = None          # last TCP reference requested by the expert / planner
-        self.setpoint = None           # bounded setpoint actually sent to IK
+        self.reference = None  # last TCP reference requested by the expert / planner
+        self.setpoint = None  # bounded setpoint actually sent to IK
 
     def command(self, tcp, goal, speed, grip):
         self.reference = np.asarray(goal, float).copy()
@@ -138,8 +140,10 @@ class CartesianController:
 
     def hold(self, grip=None):
         """Hold the current joints; the follower restarts from rest (no stale velocity jump, 13/11)."""
-        self.follower.velocity[:] = 0.; self.follower.position = None
-        self.reference = None; self.setpoint = None
+        self.follower.velocity[:] = 0.0
+        self.follower.position = None
+        self.reference = None
+        self.setpoint = None
         cmd = self.env.hold()
         if grip is not None:
             cmd[6] = grip

@@ -5,6 +5,7 @@ is inherited unchanged from LeRobot. Project-specific fields select the action h
 information enters the policy: `fusion` (Phase 2: oracle feature branches fused with the ACT latent) or
 `tokens` (INTENT_ACT_GUIDE_v2.md [removed, git e29ed0d]: intent labels {obj, act, tau, xi} as transformer tokens).
 """
+
 from dataclasses import dataclass, field
 
 from lerobot.configs import PreTrainedConfig
@@ -16,7 +17,7 @@ INTENT_ARCHS = ('fusion', 'tokens')
 INTENT_GROUPS = ('semantic', 'spatial', 'memory', 'time', 'motion')
 INTENT_SOURCES = ('hindsight', 'perfect', 'predicted', 'device')
 INTENT_VERSIONS = ('v2', 'v32')
-TOKENS_V32 = ('human', 'sem', 'target', 'c_target', 'time', 'motion')     # = policies/intent_encoder_v32.TOKENS_V32
+TOKENS_V32 = ('human', 'sem', 'target', 'c_target', 'time', 'motion')  # = policies/intent_encoder_v32.TOKENS_V32
 SCHEMA_KEYS = ('targets', 'who', 'phases', 'tasks', 'n_waypoints', 'keypoints', 'keypoint_dim', 'tte_max_s')
 
 
@@ -39,8 +40,8 @@ class HRIACTConfig(ACTConfig):
     # extra tokens of the ACT transformer encoder and of the CVAE encoder (policies/intent_act.py).
     use_intent: bool = False
     intent_arch: str = 'fusion'
-    intent_branches: dict = field(default_factory=dict)      # branch name -> list of observation.oracle.* keys
-    intent_branch_dims: dict = field(default_factory=dict)   # branch name -> feature width (set from the dataset)
+    intent_branches: dict = field(default_factory=dict)  # branch name -> list of observation.oracle.* keys
+    intent_branch_dims: dict = field(default_factory=dict)  # branch name -> feature width (set from the dataset)
     intent_embed_dim: int = 64
     intent_hidden_dim: int = 128
     # Capacity-matched No-Information control: same encoders/fusion, intention inputs replaced by zeros.
@@ -98,7 +99,7 @@ class HRIACTConfig(ACTConfig):
     # KT-27 ablation (12/12): 'forecast' = ManiCast trajectory; 'current_pose' = the current pose (observation.human_pose)
     # repeated over the horizons (no future, zero velocity), same tokens / normalisation / masking
     forecast_input: str = 'forecast'
-    decision_loss: dict = field(default_factory=dict)        # {enabled, alpha, event_windows: {...}} (decision_windows.py)
+    decision_loss: dict = field(default_factory=dict)  # {enabled, alpha, event_windows: {...}} (decision_windows.py)
 
     def __post_init__(self):
         super().__post_init__()
@@ -125,13 +126,17 @@ class HRIACTConfig(ACTConfig):
             if self.intent_version not in INTENT_VERSIONS:
                 raise ValueError(f'intent_version must be one of {INTENT_VERSIONS}')
             if self.intent_version == 'v32' and list(self.intent_keep) == list(INTENT_GROUPS):
-                self.intent_keep = list(TOKENS_V32)             # the default (all groups) -> all v3.2 tokens
+                self.intent_keep = list(TOKENS_V32)  # the default (all groups) -> all v3.2 tokens
             groups = TOKENS_V32 if self.intent_version == 'v32' else INTENT_GROUPS
             if set(self.intent_keep) - set(groups):
                 raise ValueError(f'intent_keep must be a subset of {groups}')
-            if self.intent_target_init not in ('small', 'type') or (self.intent_target_init != 'small' and self.intent_version != 'v32'):
+            if self.intent_target_init not in ('small', 'type') or (
+                self.intent_target_init != 'small' and self.intent_version != 'v32'
+            ):
                 raise ValueError("intent_target_init is 'small' or 'type' (intent v3.2 only)")
-            if self.intent_repr not in ('tokens', 'unified') or (self.intent_repr != 'tokens' and self.intent_version != 'v32'):
+            if self.intent_repr not in ('tokens', 'unified') or (
+                self.intent_repr != 'tokens' and self.intent_version != 'v32'
+            ):
                 raise ValueError("intent_repr is 'tokens' or 'unified' (intent v3.2 only)")
             if not 0.0 <= self.image_p_drop < 1.0:
                 raise ValueError('image_p_drop lies in [0, 1)')
@@ -167,14 +172,28 @@ class HRIACTConfig(ACTConfig):
         if not (self.use_intent and self.intent_arch == 'tokens'):
             return None
         s = self.intent_schema
-        out = dict(n_targets=len(s['targets']), n_who=len(s['who']), n_phases=len(s['phases']),
-                   n_waypoints=int(s['n_waypoints']), n_joints=len(s['keypoints']), kp_dim=int(s['keypoint_dim']),
-                   in_cvae=self.intent_in_cvae, film=self.intent_film, tte_max=float(s['tte_max_s']),
-                   version=self.intent_version, film_stages=self.intent_film_stages)
+        out = dict(
+            n_targets=len(s['targets']),
+            n_who=len(s['who']),
+            n_phases=len(s['phases']),
+            n_waypoints=int(s['n_waypoints']),
+            n_joints=len(s['keypoints']),
+            kp_dim=int(s['keypoint_dim']),
+            in_cvae=self.intent_in_cvae,
+            film=self.intent_film,
+            tte_max=float(s['tte_max_s']),
+            version=self.intent_version,
+            film_stages=self.intent_film_stages,
+        )
         if self.intent_version == 'v32':
             from intent_policy.intent.contract import HAND_HIST
-            out.update(n_gestures=len(s['gestures']) + 1, hand_hist=HAND_HIST,
-                       target_init_std=1.0 if self.intent_target_init == 'type' else 0.02, repr=self.intent_repr)
+
+            out.update(
+                n_gestures=len(s['gestures']) + 1,
+                hand_hist=HAND_HIST,
+                target_init_std=1.0 if self.intent_target_init == 'type' else 0.02,
+                repr=self.intent_repr,
+            )
         return out
 
     @property
@@ -182,11 +201,22 @@ class HRIACTConfig(ACTConfig):
         """`forecast_cfg` of policies/intent_act.IntentACT (None: no forecast token)."""
         if not self.use_forecast:
             return None
-        return dict(key=self.forecast_key, valid_key=self.forecast_valid_key, horizons=self.forecast_horizons,
-                    joints=self.forecast_joints, dt_s=self.forecast_dt_s, hidden_dim=self.forecast_hidden_dim,
-                    in_cvae=self.forecast_in_cvae, fk_chain=self.forecast_fk_chain,
-                    arch=self.forecast_arch, n_layers=self.forecast_n_layers, n_heads=self.forecast_n_heads,
-                    activation=self.forecast_activation, dropout=self.forecast_dropout, input=self.forecast_input)
+        return dict(
+            key=self.forecast_key,
+            valid_key=self.forecast_valid_key,
+            horizons=self.forecast_horizons,
+            joints=self.forecast_joints,
+            dt_s=self.forecast_dt_s,
+            hidden_dim=self.forecast_hidden_dim,
+            in_cvae=self.forecast_in_cvae,
+            fk_chain=self.forecast_fk_chain,
+            arch=self.forecast_arch,
+            n_layers=self.forecast_n_layers,
+            n_heads=self.forecast_n_heads,
+            activation=self.forecast_activation,
+            dropout=self.forecast_dropout,
+            input=self.forecast_input,
+        )
 
     @property
     def n_tasks(self) -> int:

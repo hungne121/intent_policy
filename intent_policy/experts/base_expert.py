@@ -4,12 +4,11 @@ An expert owns the task FSM: phases, targets, grasp / place / handover condition
 confirm phase changes, success and allowed contacts. It never runs ManiCast itself: forecast readings come from
 the shared `ForecastPlanner` (`self.plan`), which returns nothing in the observed mode.
 """
-import numpy as np
 
 
 class BaseExpert:
     task = None
-    reading = None            # 'follow' (I, C tasks) or 'avoid' (W tasks), QĐ 54/QĐ-DL
+    reading = None  # 'follow' (I, C tasks) or 'avoid' (W tasks), QĐ 54/QĐ-DL
 
     def __init__(self, ep):
         self.ep = ep

@@ -1,6 +1,8 @@
 """Path and run-folder helpers of PIF (same behaviour as intent_policy.utils, without importing the simulator, so the
 PIF package runs on a machine that has no MuJoCo)."""
+
 from __future__ import annotations
+
 import shlex
 import sys
 from datetime import datetime

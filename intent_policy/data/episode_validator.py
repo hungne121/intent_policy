@@ -10,13 +10,17 @@ its effective forecast passed the continuity / joint-geometry / start-error chec
 pose must be reached by the IK (error <= 5 mm).
 
 """
+
 from pathlib import Path as _Path
 
 import yaml as _yaml
 
 # ADR-DL-04 (29/11/2026): minimum visible effect of an N5 fault (configs/hrc/collection.yaml n5.min_effect_m)
-N5_MIN_EFFECT = float(_yaml.safe_load((_Path(__file__).resolve().parents[2] / 'configs/hrc/collection.yaml').read_text())['n5']['min_effect_m'])
-
+N5_MIN_EFFECT = float(
+    _yaml.safe_load((_Path(__file__).resolve().parents[2] / 'configs/hrc/collection.yaml').read_text())['n5'][
+        'min_effect_m'
+    ]
+)
 
 
 def validate(summary, frames_recorded, ticks):
@@ -42,13 +46,17 @@ def validate(summary, frames_recorded, ticks):
     if fault is not None and summary['mode'] == 'forecast':
         if not fault['fault_applied']:
             reasons.append('fault_not_applied (trigger onset never reached while a forecast was valid)')
-        elif float(fault.get('max_wrist_shift_1s_m') or 0.) < N5_MIN_EFFECT:
+        elif float(fault.get('max_wrist_shift_1s_m') or 0.0) < N5_MIN_EFFECT:
             # ADR-DL-04 (29/11): a fault smaller than the natural forecast error is not a wrong-intent demonstration
-            reasons.append(f"fault_weak (1 s wrist shift {float(fault.get('max_wrist_shift_1s_m') or 0.):.3f} m < {N5_MIN_EFFECT} m)")
+            reasons.append(
+                f"fault_weak (1 s wrist shift {float(fault.get('max_wrist_shift_1s_m') or 0.0):.3f} m < {N5_MIN_EFFECT} m)"
+            )
         if fault['violations']:
             reasons.append(f"fault_checks {fault['violations'][0]['checks']} at t={fault['violations'][0]['t']}")
     start = (summary.get('variation_log') or {}).get('robot_start')
-    if start is not None and (start.get('failed') or start['ik_error_m'] > .005):
-        reasons.append(f"robot start pose invalid after {len(start.get('attempts', [1]))} draws "
-                       f"(IK error {start['ik_error_m']:.4f} m)")
+    if start is not None and (start.get('failed') or start['ik_error_m'] > 0.005):
+        reasons.append(
+            f"robot start pose invalid after {len(start.get('attempts', [1]))} draws "
+            f"(IK error {start['ik_error_m']:.4f} m)"
+        )
     return not reasons, reasons

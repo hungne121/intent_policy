@@ -18,8 +18,9 @@ UR3e forward kinematics: the body chain robot_mount -> ... -> site `tcp` of asse
 configs/hrc/station.yaml (robot_base_xy, robot_base_yaw_deg; the same edit as intent_policy/shared/sim_env.apply_station),
 read once (`ur3e_tcp_chain`) and stored in the policy config, so a saved model needs no repo file.
 """
-from pathlib import Path
+
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -27,15 +28,25 @@ import yaml
 from torch import Tensor, nn
 
 ROOT = Path(__file__).resolve().parents[2]
-ARM_JOINTS = ('shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint', 'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint')
+ARM_JOINTS = (
+    'shoulder_pan_joint',
+    'shoulder_lift_joint',
+    'elbow_joint',
+    'wrist_1_joint',
+    'wrist_2_joint',
+    'wrist_3_joint',
+)
 
 
 def _floats(s: str | None, default):
     return [float(v) for v in s.split()] if s else list(default)
 
 
-def ur3e_tcp_chain(scene_xml: Path = ROOT / 'assets/scene.xml', station_yaml: Path = ROOT / 'configs/hrc/station.yaml',
-                   site: str = 'tcp') -> dict:
+def ur3e_tcp_chain(
+    scene_xml: Path = ROOT / 'assets/scene.xml',
+    station_yaml: Path = ROOT / 'configs/hrc/station.yaml',
+    site: str = 'tcp',
+) -> dict:
     """Kinematic chain world -> `site` as plain lists: [{body, pos, quat, joint, axis}], site_pos, joints."""
     root = ET.parse(scene_xml).getroot()
     world = root.find('worldbody')
@@ -48,6 +59,7 @@ def ur3e_tcp_chain(scene_xml: Path = ROOT / 'assets/scene.xml', station_yaml: Pa
                 path = trail + [ch]
             elif ch.tag == 'body':
                 walk(ch, trail + [ch])
+
     walk(world, [])
     if path is None:
         raise KeyError(f'site {site!r} not in {scene_xml}')
@@ -58,7 +70,7 @@ def ur3e_tcp_chain(scene_xml: Path = ROOT / 'assets/scene.xml', station_yaml: Pa
             if body.get(attr) is not None:
                 raise ValueError(f'body {body.get("name")}: orientation {attr} not supported (pos / quat only)')
         pos, quat = _floats(body.get('pos'), (0, 0, 0)), _floats(body.get('quat'), (1, 0, 0, 0))
-        if i == 0:                                   # robot_mount: sim_env.apply_station sets xy + yaw, keeps z
+        if i == 0:  # robot_mount: sim_env.apply_station sets xy + yaw, keeps z
             if body.get('name') != 'robot_mount':
                 raise ValueError(f'chain starts at {body.get("name")}, expected robot_mount')
             half = np.radians(float(st['robot_base_yaw_deg'])) / 2
@@ -77,15 +89,23 @@ def ur3e_tcp_chain(scene_xml: Path = ROOT / 'assets/scene.xml', station_yaml: Pa
         links.append(dict(body=body.get('name'), pos=pos, quat=quat, joint=joint, axis=axis))
     if tuple(joints) != ARM_JOINTS:
         raise ValueError(f'chain joints {joints} != the 6 UR3e arm joints in observation.state order {ARM_JOINTS}')
-    return dict(links=links, site_pos=_floats(path[-1].get('pos'), (0, 0, 0)), joints=joints,
-                source=f'{Path(scene_xml).name} + {Path(station_yaml).name}')
+    return dict(
+        links=links,
+        site_pos=_floats(path[-1].get('pos'), (0, 0, 0)),
+        joints=joints,
+        source=f'{Path(scene_xml).name} + {Path(station_yaml).name}',
+    )
 
 
 def _quat_mat(q: Tensor) -> Tensor:
     w, x, y, z = (q / q.norm()).unbind(-1)
-    return torch.stack([torch.stack([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)]),
-                        torch.stack([2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)]),
-                        torch.stack([2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)])])
+    return torch.stack(
+        [
+            torch.stack([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)]),
+            torch.stack([2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)]),
+            torch.stack([2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]),
+        ]
+    )
 
 
 def _axis_rot(axis: Tensor, angle: Tensor) -> Tensor:
@@ -135,13 +155,13 @@ class TcpFK(nn.Module):
 def forecast_features(forecast: Tensor, valid: Tensor, tcp: Tensor, mean: Tensor, std: Tensor, dt: float) -> Tensor:
     """X_H (B, H, J, 9) = [Ĥn, Ĥn - p^TCP_n, dĤn/dt] from the world forecast (B, H, J, 3), validity (B,) and world
     TCP (B, 3); zeros where the forecast is invalid. Steps (1)-(5) of the module docstring."""
-    h = (forecast - mean) / std                                   # (2) normalise
+    h = (forecast - mean) / std  # (2) normalise
     t = (tcp - mean) / std
-    rel = h - t[:, None, None, :]                                 # (3) relative to the TCP
-    v = (h[:, 1:] - h[:, :-1]) / dt                               # (4) velocity over the horizon steps
+    rel = h - t[:, None, None, :]  # (3) relative to the TCP
+    v = (h[:, 1:] - h[:, :-1]) / dt  # (4) velocity over the horizon steps
     v = torch.cat([v[:, :1], v], dim=1)
     x = torch.cat([h, rel, v], dim=-1)
-    return x * (valid > 0.5).to(x.dtype)[:, None, None, None]     # (5) mask
+    return x * (valid > 0.5).to(x.dtype)[:, None, None, None]  # (5) mask
 
 
 def forecast_tensor(batch: dict, key: str, b: int, H: int, J: int, source: str = 'forecast') -> Tensor:
@@ -156,6 +176,7 @@ def forecast_tensor(batch: dict, key: str, b: int, H: int, J: int, source: str =
 
 class ForecastEncoder(nn.Module):
     """One transformer token z_H (B, 1, D) from the forecast; `set_stats` must be called before training."""
+
     n_tokens = 1
 
     def __init__(self, dim_model: int, cfg: dict):
@@ -170,7 +191,9 @@ class ForecastEncoder(nn.Module):
         self.register_buffer('q_std', torch.ones(6))
         self.register_buffer('stats_set', torch.zeros((), dtype=torch.bool))
         n_in = self.H * self.J * 9 + 1
-        self.mlp = nn.Sequential(nn.Linear(n_in, int(cfg['hidden_dim'])), nn.ReLU(), nn.Linear(int(cfg['hidden_dim']), dim_model))
+        self.mlp = nn.Sequential(
+            nn.Linear(n_in, int(cfg['hidden_dim'])), nn.ReLU(), nn.Linear(int(cfg['hidden_dim']), dim_model)
+        )
 
     def set_stats(self, pos_mean, pos_std, q_mean, q_std) -> None:
         """Training-split statistics: forecast position mean / std per axis, and the qpos (first 6 dims of
@@ -182,7 +205,7 @@ class ForecastEncoder(nn.Module):
         self.stats_set.fill_(True)
 
     def qpos(self, state_norm: Tensor) -> Tensor:
-        return state_norm[:, :6].float() * (self.q_std + 1e-8) + self.q_mean    # LeRobot MEAN_STD: (x - m) / (s + eps)
+        return state_norm[:, :6].float() * (self.q_std + 1e-8) + self.q_mean  # LeRobot MEAN_STD: (x - m) / (s + eps)
 
     def features(self, batch: dict) -> tuple[Tensor, Tensor]:
         if not bool(self.stats_set):
@@ -247,8 +270,9 @@ class StructuredForecastEncoder(nn.Module):
         self.e_time = nn.Parameter(torch.randn(self.H, 1, dim_model) * 0.02)
         self.e_joint = nn.Parameter(torch.randn(1, self.J, dim_model) * 0.02)
         self.ln_in = nn.LayerNorm(dim_model)
-        self.layers = nn.ModuleList(_PreLNLayer(dim_model, n_heads, int(cfg.get('hidden_dim', 256)) * 2, p, act)
-                                    for _ in range(n_layers))
+        self.layers = nn.ModuleList(
+            _PreLNLayer(dim_model, n_heads, int(cfg.get('hidden_dim', 256)) * 2, p, act) for _ in range(n_layers)
+        )
         self.ln_out = nn.LayerNorm(dim_model)
 
     set_stats = ForecastEncoder.set_stats
@@ -266,7 +290,7 @@ class StructuredForecastEncoder(nn.Module):
     def forward(self, batch: dict) -> Tensor:
         x, valid = self.features(batch)
         flag = (valid > 0.5).to(x.dtype)[:, None, None, None].expand(-1, self.H, self.J, 1)
-        x = torch.cat([x, flag], dim=-1)                                       # (B, H, J, 10)
+        x = torch.cat([x, flag], dim=-1)  # (B, H, J, 10)
         e = self.inp(x) + self.e_time + self.e_joint
         z = self.ln_in(e).flatten(1, 2)
         for layer in self.layers:
@@ -276,7 +300,11 @@ class StructuredForecastEncoder(nn.Module):
     @torch.no_grad()
     def dead_unit_ratio(self) -> float:
         """Share of FFN hidden units (all layers) with |activation| <= 1e-6 on every token of the last forward batch."""
-        dead = [(l.last_hidden.abs().amax((0, 1)) <= 1e-6).float().mean().item() for l in self.layers if l.last_hidden is not None]
+        dead = [
+            (l.last_hidden.abs().amax((0, 1)) <= 1e-6).float().mean().item()
+            for l in self.layers
+            if l.last_hidden is not None
+        ]
         return float(np.mean(dead)) if dead else float('nan')
 
 

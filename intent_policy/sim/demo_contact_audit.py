@@ -25,15 +25,20 @@ contacts the solver itself generated for that geom pair at this step (data.conta
 
 `allowed_contact` may return a number: the permitted penetration bound of that contact (else the pair's bound).
 """
+
 from dataclasses import dataclass
-import numpy as np
+
 import mujoco
+import numpy as np
 
-
-SAMPLE_SPACING_M = 0.0025      # 0.4 px of the high, 0.6-0.8 px of the top policy camera (6.4-6.8 / 3.2-4.5 mm/px, measured)
-_SAMPLE_CACHE = {}               # hand mesh surface samples, per mesh (identical across episodes of a scene)
-PRIMITIVES = {mujoco.mjtGeom.mjGEOM_SPHERE, mujoco.mjtGeom.mjGEOM_CAPSULE, mujoco.mjtGeom.mjGEOM_CYLINDER,
-              mujoco.mjtGeom.mjGEOM_BOX}
+SAMPLE_SPACING_M = 0.0025  # 0.4 px of the high, 0.6-0.8 px of the top policy camera (6.4-6.8 / 3.2-4.5 mm/px, measured)
+_SAMPLE_CACHE = {}  # hand mesh surface samples, per mesh (identical across episodes of a scene)
+PRIMITIVES = {
+    mujoco.mjtGeom.mjGEOM_SPHERE,
+    mujoco.mjtGeom.mjGEOM_CAPSULE,
+    mujoco.mjtGeom.mjGEOM_CYLINDER,
+    mujoco.mjtGeom.mjGEOM_BOX,
+}
 
 
 def surface_samples(vert, face, spacing):
@@ -46,12 +51,15 @@ def surface_samples(vert, face, spacing):
         if k < 2:
             continue
         i, j = np.meshgrid(np.arange(k + 1), np.arange(k + 1), indexing='ij')
-        keep = (i + j <= k)
+        keep = i + j <= k
         u, v = i[keep] / k, j[keep] / k
         sel = n == k
         a, b, c = A[sel], B[sel], C[sel]
-        out.append((a[:, None] * (1 - u - v)[None, :, None] + b[:, None] * u[None, :, None] +
-                    c[:, None] * v[None, :, None]).reshape(-1, 3))
+        out.append(
+            (
+                a[:, None] * (1 - u - v)[None, :, None] + b[:, None] * u[None, :, None] + c[:, None] * v[None, :, None]
+            ).reshape(-1, 3)
+        )
     return np.unique(np.concatenate(out).round(6), axis=0)
 
 
@@ -60,11 +68,12 @@ def primitive_sdf(kind, size, p):
     if kind == mujoco.mjtGeom.mjGEOM_SPHERE:
         return np.linalg.norm(p, axis=1) - size[0]
     if kind == mujoco.mjtGeom.mjGEOM_CAPSULE:
-        q = p.copy(); q[:, 2] -= np.clip(p[:, 2], -size[1], size[1])
+        q = p.copy()
+        q[:, 2] -= np.clip(p[:, 2], -size[1], size[1])
         return np.linalg.norm(q, axis=1) - size[0]
     if kind == mujoco.mjtGeom.mjGEOM_CYLINDER:
         d = np.stack([np.linalg.norm(p[:, :2], axis=1) - size[0], np.abs(p[:, 2]) - size[1]], 1)
-    else:   # box
+    else:  # box
         d = np.abs(p) - size[:3]
     return np.minimum(d.max(1), 0) + np.linalg.norm(np.maximum(d, 0), axis=1)
 
@@ -76,10 +85,15 @@ def primitive_samples(kind, size, spacing):
         pts = []
         for ax in range(3):
             o = [i for i in range(3) if i != ax]
-            u, v = np.meshgrid(np.linspace(-size[o[0]], size[o[0]], n(2 * size[o[0]])),
-                               np.linspace(-size[o[1]], size[o[1]], n(2 * size[o[1]])))
+            u, v = np.meshgrid(
+                np.linspace(-size[o[0]], size[o[0]], n(2 * size[o[0]])),
+                np.linspace(-size[o[1]], size[o[1]], n(2 * size[o[1]])),
+            )
             for sgn in (-1, 1):
-                q = np.zeros((u.size, 3)); q[:, ax] = sgn * size[ax]; q[:, o[0]] = u.ravel(); q[:, o[1]] = v.ravel()
+                q = np.zeros((u.size, 3))
+                q[:, ax] = sgn * size[ax]
+                q[:, o[0]] = u.ravel()
+                q[:, o[1]] = v.ravel()
                 pts.append(q)
         return np.concatenate(pts)
     if kind in (mujoco.mjtGeom.mjGEOM_CYLINDER, mujoco.mjtGeom.mjGEOM_CAPSULE):
@@ -98,10 +112,10 @@ def primitive_samples(kind, size, spacing):
             sph = primitive_samples(mujoco.mjtGeom.mjGEOM_SPHERE, np.array([r, 0, 0]), spacing)
             caps = [sph[sph[:, 2] >= 0] + [0, 0, h], sph[sph[:, 2] < 0] - [0, 0, h]]
         return np.concatenate([side] + caps)
-    r = size[0]                                   # sphere: Fibonacci lattice
-    k = max(8, int(np.ceil(4 * np.pi * r * r / spacing ** 2)))
+    r = size[0]  # sphere: Fibonacci lattice
+    k = max(8, int(np.ceil(4 * np.pi * r * r / spacing**2)))
     i = np.arange(k) + 0.5
-    phi, th = np.arccos(1 - 2 * i / k), np.pi * (1 + 5 ** 0.5) * i
+    phi, th = np.arccos(1 - 2 * i / k), np.pi * (1 + 5**0.5) * i
     return r * np.c_[np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)]
 
 
@@ -122,22 +136,26 @@ class DemoContactAudit:
         self.allowed_contact = allowed_contact or (lambda a, b, t: False)
         self.pairs = []
         for r in self.rules:
-            if not np.isfinite([r.clearance_m, r.max_contact_penetration_m]).all() or min(
-                    r.clearance_m, r.max_contact_penetration_m) < 0:
+            if (
+                not np.isfinite([r.clearance_m, r.max_contact_penetration_m]).all()
+                or min(r.clearance_m, r.max_contact_penetration_m) < 0
+            ):
                 raise ValueError('Invalid distance tolerances')
             a, b = model.geom(r.geom_a).id, model.geom(r.geom_b).id
             if a == b:
                 raise ValueError('Cannot audit a geom against itself')
             if r.require_physical_collision:
-                mask = ((model.geom_contype[a] & model.geom_conaffinity[b]) |
-                        (model.geom_contype[b] & model.geom_conaffinity[a]))
+                mask = (model.geom_contype[a] & model.geom_conaffinity[b]) | (
+                    model.geom_contype[b] & model.geom_conaffinity[a]
+                )
                 if not mask:
                     raise ValueError(f'Collision masks disabled for {r.geom_a}/{r.geom_b}')
                 # Masks alone do not override body excludes or welded-body filtering.
                 ba, bb = int(model.geom_bodyid[a]), int(model.geom_bodyid[b])
                 wa, wb = int(model.body_weldid[ba]), int(model.body_weldid[bb])
-                parent_filtered = wa != 0 and wb != 0 and (
-                    model.body_parentid[wa] == wb or model.body_parentid[wb] == wa)
+                parent_filtered = (
+                    wa != 0 and wb != 0 and (model.body_parentid[wa] == wb or model.body_parentid[wb] == wa)
+                )
                 if wa == wb or parent_filtered:
                     raise ValueError(f'Weld/parent collision filtering: {r.geom_a}/{r.geom_b}')
                 signature = (min(ba, bb) << 16) + max(ba, bb)
@@ -155,12 +173,21 @@ class DemoContactAudit:
         rb = np.asarray(model.geom_rbound, float)
         self._ra, self._rb = rb[self._a], rb[self._b]
         self._unbounded = (self._ra <= 0) | (self._rb <= 0)
-        variant = np.asarray([model.geom(g).name.startswith('human_seg_') and (
-            '_hand_variant_' in model.geom(g).name or model.geom(g).name.endswith('_hand_mesh'))
-            for g in range(model.ngeom)], bool)
+        variant = np.asarray(
+            [
+                model.geom(g).name.startswith('human_seg_')
+                and ('_hand_variant_' in model.geom(g).name or model.geom(g).name.endswith('_hand_mesh'))
+                for g in range(model.ngeom)
+            ],
+            bool,
+        )
         self._variant_a, self._variant_b = variant[self._a], variant[self._b]
-        hand = [model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH and model.geom(g).name.startswith('human_seg_')
-                and '_hand' in model.geom(g).name for g in range(model.ngeom)]
+        hand = [
+            model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH
+            and model.geom(g).name.startswith('human_seg_')
+            and '_hand' in model.geom(g).name
+            for g in range(model.ngeom)
+        ]
         self._concave = {}
         for a, b in self.pairs:
             for m_, p_ in ((a, b), (b, a)):
@@ -170,8 +197,9 @@ class DemoContactAudit:
                     fa, fn = model.mesh_faceadr[mid], model.mesh_facenum[mid]
                     key = (model.mesh(mid).name, int(vn), int(fn), float(model.mesh_vert[va].sum()))
                     if key not in _SAMPLE_CACHE:
-                        _SAMPLE_CACHE[key] = surface_samples(model.mesh_vert[va:va + vn].astype(float),
-                                                             model.mesh_face[fa:fa + fn], SAMPLE_SPACING_M)
+                        _SAMPLE_CACHE[key] = surface_samples(
+                            model.mesh_vert[va : va + vn].astype(float), model.mesh_face[fa : fa + fn], SAMPLE_SPACING_M
+                        )
                     self._concave[m_] = _SAMPLE_CACHE[key]
         self.refined = 0
         self._prim_samples = {}
@@ -187,7 +215,9 @@ class DemoContactAudit:
             for g, h in ((a, b), (b, a)):
                 key = (int(g), 'prim')
                 if key not in self._prim_samples:
-                    self._prim_samples[key] = primitive_samples(model.geom_type[g], model.geom_size[g], SAMPLE_SPACING_M)
+                    self._prim_samples[key] = primitive_samples(
+                        model.geom_type[g], model.geom_size[g], SAMPLE_SPACING_M
+                    )
                 world = data.geom_xpos[g] + self._prim_samples[key] @ data.geom_xmat[g].reshape(3, 3).T
                 local = (world - data.geom_xpos[h]) @ data.geom_xmat[h].reshape(3, 3)
                 best = min(best, float(primitive_sdf(model.geom_type[h], model.geom_size[h], local).min()))
@@ -205,7 +235,7 @@ class DemoContactAudit:
                 self.refined += 1
                 if not near.any():
                     return 0.05
-                sd = (local[near] @ eq[:, :3].T + eq[:, 3]).max(axis=1)   # > 0 outside (a lower bound of the distance)
+                sd = (local[near] @ eq[:, :3].T + eq[:, 3]).max(axis=1)  # > 0 outside (a lower bound of the distance)
                 return float(sd.min())
             if model.geom_type[p_] not in PRIMITIVES:
                 continue
@@ -222,14 +252,19 @@ class DemoContactAudit:
         """Face planes [F, 4] (unit normal, offset; n.x + d <= 0 inside) of the convex hull of a mesh geom's vertices."""
         if g not in self._planes:
             from scipy.spatial import ConvexHull
+
             mid = model.geom_dataid[g]
-            v = model.mesh_vert[model.mesh_vertadr[mid]:model.mesh_vertadr[mid] + model.mesh_vertnum[mid]].astype(float)
+            v = model.mesh_vert[model.mesh_vertadr[mid] : model.mesh_vertadr[mid] + model.mesh_vertnum[mid]].astype(
+                float
+            )
             self._planes[g] = ConvexHull(v).equations
         return self._planes[g]
 
     @staticmethod
     def _collides(model, a, b) -> bool:
-        if not ((model.geom_contype[a] & model.geom_conaffinity[b]) | (model.geom_contype[b] & model.geom_conaffinity[a])):
+        if not (
+            (model.geom_contype[a] & model.geom_conaffinity[b]) | (model.geom_contype[b] & model.geom_conaffinity[a])
+        ):
             return False
         ba, bb = int(model.geom_bodyid[a]), int(model.geom_bodyid[b])
         wa, wb = int(model.body_weldid[ba]), int(model.body_weldid[bb])
@@ -260,10 +295,9 @@ class DemoContactAudit:
 
     def observe(self, model, data):
         self.samples += 1
-        self._contacts_at = None                 # solver contacts are read afresh for this sample
-        self.step_violations = []                # every violating pair of this sample: (rule index, distance, boundary)
-        if not all(np.isfinite(x).all() for x in
-                   (data.qpos, data.qvel, data.mocap_pos, data.mocap_quat)):
+        self._contacts_at = None  # solver contacts are read afresh for this sample
+        self.step_violations = []  # every violating pair of this sample: (rule index, distance, boundary)
+        if not all(np.isfinite(x).all() for x in (data.qpos, data.qvel, data.mocap_pos, data.mocap_quat)):
             if self.first_violation is None:
                 self.first_violation = dict(kind='nonfinite_state', t=float(data.time))
             return
@@ -284,13 +318,17 @@ class DemoContactAudit:
             distance = float(mujoco.mj_geomDistance(model, data, a, b, limit, None))
             if not np.isfinite(distance):
                 if self.first_violation is None:
-                    self.first_violation = dict(kind='nonfinite_distance', t=float(data.time),
-                                               geom_a=r.geom_a, geom_b=r.geom_b)
+                    self.first_violation = dict(
+                        kind='nonfinite_distance', t=float(data.time), geom_a=r.geom_a, geom_b=r.geom_b
+                    )
                 continue
             if distance < 0 and self._physical[i]:
                 distance = max(distance, self._physics_distance(data, a, b))
-            elif distance < r.clearance_m and (a in self._concave or b in self._concave or (
-                    model.geom_type[a] in PRIMITIVES and model.geom_type[b] in PRIMITIVES)):
+            elif distance < r.clearance_m and (
+                a in self._concave
+                or b in self._concave
+                or (model.geom_type[a] in PRIMITIVES and model.geom_type[b] in PRIMITIVES)
+            ):
                 distance = max(distance, self._refine(model, data, a, b, distance))
             self.minimum_distance_m[i] = min(self.minimum_distance_m[i], distance)
             if distance >= r.clearance_m:
@@ -302,15 +340,29 @@ class DemoContactAudit:
             if distance < boundary:
                 self.step_violations.append((i, distance, boundary, allowed))
             if distance < boundary and self.first_violation is None:
-                self.first_violation = dict(kind='penetration' if distance < 0 else 'clearance',
-                    t=float(data.time), geom_a=r.geom_a, geom_b=r.geom_b,
-                    distance_m=distance, required_minimum_m=boundary,
-                    contact_permitted=allowed)
+                self.first_violation = dict(
+                    kind='penetration' if distance < 0 else 'clearance',
+                    t=float(data.time),
+                    geom_a=r.geom_a,
+                    geom_b=r.geom_b,
+                    distance_m=distance,
+                    required_minimum_m=boundary,
+                    contact_permitted=allowed,
+                )
 
     def report(self):
-        return dict(scope='configured_pairs_only', samples=self.samples,
-                    passed_configured_pairs=bool(self.pair_samples.any()) and self.first_violation is None,
-                    first_violation=self.first_violation,
-                    pairs=[dict(geom_a=r.geom_a, geom_b=r.geom_b,
-                                checked_samples=int(n), minimum_distance_m=float(d) if np.isfinite(d) else None)
-                           for r, d, n in zip(self.rules, self.minimum_distance_m, self.pair_samples)])
+        return dict(
+            scope='configured_pairs_only',
+            samples=self.samples,
+            passed_configured_pairs=bool(self.pair_samples.any()) and self.first_violation is None,
+            first_violation=self.first_violation,
+            pairs=[
+                dict(
+                    geom_a=r.geom_a,
+                    geom_b=r.geom_b,
+                    checked_samples=int(n),
+                    minimum_distance_m=float(d) if np.isfinite(d) else None,
+                )
+                for r, d, n in zip(self.rules, self.minimum_distance_m, self.pair_samples)
+            ],
+        )

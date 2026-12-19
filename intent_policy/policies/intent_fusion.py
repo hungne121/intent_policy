@@ -7,6 +7,7 @@ Each branch (e.g. spatial, motion) has its own encoder with the same embedding s
 projection W is zero-initialised, so an untrained fusion leaves h unchanged. With `mask=True`
 the branch inputs are zeroed (capacity-matched No-Information control: same parameters, no information).
 """
+
 import torch
 from torch import Tensor, nn
 

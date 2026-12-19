@@ -15,7 +15,12 @@ Metric definitions: tools/std_stop_rule.py (= final2_1205/final_tables.py, 22-25
 
   ./run.sh -m tools.std_report
 """
-import ast, collections, csv, glob, json, re
+
+import ast
+import collections
+import csv
+import glob
+import json
 from pathlib import Path
 
 import numpy as np
@@ -54,7 +59,7 @@ def models():
             if X:
                 m[('C_std1213', arm, 20000, cond)] = X
     for name in ('IA-ACT_R3A', 'A-ACT-FT', 'R-ACT-FT'):
-        X = collections.defaultdict(dict)          # nominal cells only (W1 linger / W3 contest are separate variants)
+        X = collections.defaultdict(dict)  # nominal cells only (W1 linger / W3 contest are separate variants)
         for t in ('I1', 'I2', 'I3', 'C1', 'C2', 'C3', 'W1', 'W2', 'W3'):
             X.update(read_cells(OFF / f'{name}/n1_{t}_true/**/episodes.jsonl'))
         if X:
@@ -67,7 +72,9 @@ def write(name, rows):
         return
     keys = list(dict.fromkeys(k for r in rows for k in r))
     with open(OUT / name, 'w', newline='') as f:
-        w = csv.DictWriter(f, fieldnames=keys); w.writeheader(); w.writerows(rows)
+        w = csv.DictWriter(f, fieldnames=keys)
+        w.writeheader()
+        w.writerows(rows)
     print(f'{name}: {len(rows)} rows')
 
 
@@ -84,16 +91,47 @@ def main():
         eps = [r for t in X.values() for r in t.values()]
         for lab, sel in (('all', eps), ('success', [r for r in eps if r['success']])):
             fl = [r.get('fluency') or {} for r in sel]
-            mean = lambda k: float(np.mean([x[k] for x in fl if x.get(k) is not None])) if any(x.get(k) is not None for x in fl) else None
-            collab.append(rnd(dict(group=g, model=a, step=s, condition=cond, episodes=lab, n=len(sel),
-                                   robot_idle_ratio=mean('robot_idle_ratio'), human_idle_ratio=mean('human_idle_ratio'),
-                                   concurrent_activity=mean('concurrent_activity'), task_time_s=mean('task_time_s'))))
+            mean = lambda k: (
+                float(np.mean([x[k] for x in fl if x.get(k) is not None]))
+                if any(x.get(k) is not None for x in fl)
+                else None
+            )
+            collab.append(
+                rnd(
+                    dict(
+                        group=g,
+                        model=a,
+                        step=s,
+                        condition=cond,
+                        episodes=lab,
+                        n=len(sel),
+                        robot_idle_ratio=mean('robot_idle_ratio'),
+                        human_idle_ratio=mean('human_idle_ratio'),
+                        concurrent_activity=mean('concurrent_activity'),
+                        task_time_s=mean('task_time_s'),
+                    )
+                )
+            )
         for t, S in sorted(X.items()):
-            c = collections.Counter(str(r.get('failure_state') or r.get('failure_reason')) for r in S.values() if not r['success'])
-            fails.append(dict(group=g, model=a, step=s, condition=cond, task=t, n=len(S), success=sum(r['success'] for r in S.values()),
-                              no_robot_grasp=sum(1 for r in S.values() if not any(e.get('event') == 'robot_grasp' for e in r.get('events', []))),
-                              grasp_drops=sum(int(r.get('grasp_drops') or 0) for r in S.values()),
-                              failure_states=json.dumps(dict(c), ensure_ascii=False)))
+            c = collections.Counter(
+                str(r.get('failure_state') or r.get('failure_reason')) for r in S.values() if not r['success']
+            )
+            fails.append(
+                dict(
+                    group=g,
+                    model=a,
+                    step=s,
+                    condition=cond,
+                    task=t,
+                    n=len(S),
+                    success=sum(r['success'] for r in S.values()),
+                    no_robot_grasp=sum(
+                        1 for r in S.values() if not any(e.get('event') == 'robot_grasp' for e in r.get('events', []))
+                    ),
+                    grasp_drops=sum(int(r.get('grasp_drops') or 0) for r in S.values()),
+                    failure_states=json.dumps(dict(c), ensure_ascii=False),
+                )
+            )
     write('motivation_results.csv', rows)
     write('collaboration_results.csv', collab)
     write('failure_types.csv', fails)
@@ -111,7 +149,15 @@ def main():
             b = sum(T[t][s]['success'] and not Mk[t][s]['success'] for t, s in keys)
             c = sum(Mk[t][s]['success'] and not T[t][s]['success'] for t, s in keys)
             ct, cm = np.mean([T[t][s]['success'] for t, s in keys]), np.mean([Mk[t][s]['success'] for t, s in keys])
-            row.update(masked_tasks=len(ts), csr_true=ct, csr_masked=cm, drop_masked=ct - cm, true_only=b, masked_only=c, p_mcnemar=mcnemar_exact(b, c))
+            row.update(
+                masked_tasks=len(ts),
+                csr_true=ct,
+                csr_masked=cm,
+                drop_masked=ct - cm,
+                true_only=b,
+                masked_only=c,
+                p_mcnemar=mcnemar_exact(b, c),
+            )
         if N5:
             ts = sorted(set(T) & set(N5))
             keys = [(t, s) for t in ts for s in set(T[t]) & set(N5[t])]
@@ -121,8 +167,17 @@ def main():
     write('robustness_results.csv', rob)
 
     # pre-chosen ablation comparisons (plan 13/12 §6): x vs y, under each condition
-    COMP = [('dg', 'base'), ('am', 'base'), ('full', 'base'), ('full', 'am'), ('full', 'dg'), ('full', 'unif_am'),
-            ('base', 'aact'), ('ract', 'aact'), ('full', 'ract')]
+    COMP = [
+        ('dg', 'base'),
+        ('am', 'base'),
+        ('full', 'base'),
+        ('full', 'am'),
+        ('full', 'dg'),
+        ('full', 'unif_am'),
+        ('base', 'aact'),
+        ('ract', 'aact'),
+        ('full', 'ract'),
+    ]
     abl = []
     for x, y in COMP:
         for cond in ('N1', 'N1_masked', 'N5'):
@@ -130,25 +185,50 @@ def main():
             if not X or not Y:
                 continue
             p = paired(X, Y)
-            abl.append(rnd(dict(comparison=f'{x} vs {y}', condition=cond, step=20000, csr_x_only=p['csr']['x_only'], csr_y_only=p['csr']['y_only'],
-                                csr_p=p['csr']['p'], tsync_n=p['tsync']['n'], tsync_diff_s=p['tsync']['mean_diff'], tsync_p=p['tsync']['p'],
-                                rsp_n=p['rsp']['n'], rsp_diff_s=p['rsp']['mean_diff'], rsp_p=p['rsp']['p'],
-                                ct_n=p['ct']['n'], ct_diff_s=p['ct']['mean_diff'], ct_p=p['ct']['p'])))
+            abl.append(
+                rnd(
+                    dict(
+                        comparison=f'{x} vs {y}',
+                        condition=cond,
+                        step=20000,
+                        csr_x_only=p['csr']['x_only'],
+                        csr_y_only=p['csr']['y_only'],
+                        csr_p=p['csr']['p'],
+                        tsync_n=p['tsync']['n'],
+                        tsync_diff_s=p['tsync']['mean_diff'],
+                        tsync_p=p['tsync']['p'],
+                        rsp_n=p['rsp']['n'],
+                        rsp_diff_s=p['rsp']['mean_diff'],
+                        rsp_p=p['rsp']['p'],
+                        ct_n=p['ct']['n'],
+                        ct_diff_s=p['ct']['mean_diff'],
+                        ct_p=p['ct']['p'],
+                    )
+                )
+            )
     write('ablation_results.csv', abl)
 
     # official 05/12 models (final2): adaptation conditions, from the existing logs (plan 13/12 §5; no re-run)
     from intent_policy.benchmark import metrics as BM
-    CELLS = [('N1', lambda t: f'n1_{t}', ['I1', 'I2', 'I3', 'C1', 'C2', 'C3', 'W1', 'W2', 'W3']),
-             ('intrusion (W1 linger, W3 contest)', lambda t: f'n1_{t}', ['W1linger', 'W3contest']),
-             ('N5 spatial fault', lambda t: f'n5_spatial_{t}', ['I1', 'I3', 'C1', 'C3', 'W1', 'W2']),
-             ('N6 intention change', lambda t: f'n6_{t}', ['I3']),
-             ('N7 object displaced', lambda t: f'n7_{t}', ['I1', 'I2', 'I3', 'C1', 'W2', 'W3'])]
+
+    CELLS = [
+        ('N1', lambda t: f'n1_{t}', ['I1', 'I2', 'I3', 'C1', 'C2', 'C3', 'W1', 'W2', 'W3']),
+        ('intrusion (W1 linger, W3 contest)', lambda t: f'n1_{t}', ['W1linger', 'W3contest']),
+        ('N5 spatial fault', lambda t: f'n5_spatial_{t}', ['I1', 'I3', 'C1', 'C3', 'W1', 'W2']),
+        ('N6 intention change', lambda t: f'n6_{t}', ['I3']),
+        ('N7 object displaced', lambda t: f'n7_{t}', ['I1', 'I2', 'I3', 'C1', 'W2', 'W3']),
+    ]
     off = []
     for name in ('IA-ACT_R3A', 'A-ACT-FT', 'R-ACT-FT'):
         for cond, cell, tasks in CELLS:
             for fc in ('true', 'masked'):
-                eps = [json.loads(l) for t in tasks for f in glob.glob(str(OFF / f'{name}/{cell(t)}_{fc}/**/episodes.jsonl'), recursive=True)
-                       for l in open(f) if l.strip()]
+                eps = [
+                    json.loads(l)
+                    for t in tasks
+                    for f in glob.glob(str(OFF / f'{name}/{cell(t)}_{fc}/**/episodes.jsonl'), recursive=True)
+                    for l in open(f)
+                    if l.strip()
+                ]
                 for r in eps:
                     if isinstance(r.get('metrics'), str):
                         r['metrics'] = ast.literal_eval(r['metrics'])
@@ -159,10 +239,27 @@ def main():
                 for r in eps:
                     X[r['task'] + ('' if r['variant'] == 'nominal' else ':' + r['variant'])][int(r['seed'])] = r
                 row = arm_row(X)
-                fs = collections.Counter(str(r.get('failure_state') or r.get('failure_reason')) for r in eps if not r['success'])
-                off.append(rnd(dict(model=name, condition=cond, forecast=fc, n=len(eps), csr=row['csr'], oc=row['oc'], ct=row['ct'],
-                                    tsync=row['tsync'], rsp=row['rsp'], dsr=float(np.mean(dsr)) if dsr else None, dsr_n=len(dsr),
-                                    failures=json.dumps(dict(fs.most_common(4)), ensure_ascii=False))))
+                fs = collections.Counter(
+                    str(r.get('failure_state') or r.get('failure_reason')) for r in eps if not r['success']
+                )
+                off.append(
+                    rnd(
+                        dict(
+                            model=name,
+                            condition=cond,
+                            forecast=fc,
+                            n=len(eps),
+                            csr=row['csr'],
+                            oc=row['oc'],
+                            ct=row['ct'],
+                            tsync=row['tsync'],
+                            rsp=row['rsp'],
+                            dsr=float(np.mean(dsr)) if dsr else None,
+                            dsr_n=len(dsr),
+                            failures=json.dumps(dict(fs.most_common(4)), ensure_ascii=False),
+                        )
+                    )
+                )
     write('robustness_official.csv', off)
 
     lc = []

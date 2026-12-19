@@ -23,6 +23,7 @@ compute_episode_stats) with LeRobot's `aggregate_stats`; train therefore has tra
     ./run.sh -m tools.build_train_set --src outputs/_archive/diag/preview_d1_1118/ds --out <tmp> --debug-holdout-val 2   (smoke)
 Training uses this output only after the user approved the data (CLAUDE.md: BB + QĐ; 03/TTr-HL #7: pilot only).
 """
+
 import argparse
 import json
 import shutil
@@ -43,11 +44,13 @@ def episode_grade(shard, meta):
     """66/QĐ-DL grade of one recorded episode (A as recorded, or a non-A whose only violations are unobservable).
     An N5 episode whose injected forecast failed the injector's own consistency check (reason "fault_checks [...]":
     start_tol / jump_tol / bone_tol of configs/hrc/collection.yaml n5.checks) is never A (lead, 18/11)."""
-    if any(str(r).startswith('fault_') for r in meta.get('reject_reasons') or []):   # fault_checks / fault_not_applied / fault_weak
+    if any(
+        str(r).startswith('fault_') for r in meta.get('reject_reasons') or []
+    ):  # fault_checks / fault_not_applied / fault_weak
         return 'C'
     fc = meta.get('fault_checks') or {}
-    if fc.get('fault_applied') and float(fc.get('max_wrist_shift_1s_m') or 0.) < N5_MIN_EFFECT:
-        return 'C'                       # ADR-DL-04: episodes collected before the gate existed are filtered here
+    if fc.get('fault_applied') and float(fc.get('max_wrist_shift_1s_m') or 0.0) < N5_MIN_EFFECT:
+        return 'C'  # ADR-DL-04: episodes collected before the gate existed are filtered here
     # QD-DL-80/81 (29/11): the posture gate (tools/seed_gate.py) is a reject reason too; the old 'posture:side_bend' (any tick,
     # reaching included) is not, since QD-DL-81 only rejects a side lean while the hand is still ('posture:side_bend_still')
     if any(str(r).startswith('posture:') and str(r) != 'posture:side_bend' for r in meta.get('reject_reasons') or []):
@@ -58,9 +61,13 @@ def episode_grade(shard, meta):
     if not f.exists():
         return meta.get('quality_grade', 'C')
     s = json.loads(f.read_text())
-    bad = (not s['success'] or any(str(r).startswith('fault_') for r in s.get('reject_reasons', [])) or not s.get('robot_limits_ok', True)
-           or any('start pose' in r or 'frames' in r for r in s.get('reject_reasons', []))
-           or any(v.get('violation') and observable(v) for v in s.get('contact_classes', {}).values()))
+    bad = (
+        not s['success']
+        or any(str(r).startswith('fault_') for r in s.get('reject_reasons', []))
+        or not s.get('robot_limits_ok', True)
+        or any('start pose' in r or 'frames' in r for r in s.get('reject_reasons', []))
+        or any(v.get('violation') and observable(v) for v in s.get('contact_classes', {}).values())
+    )
     return 'C' if bad else 'A'
 
 
@@ -95,13 +102,17 @@ def read_metas(root: Path) -> dict[int, dict]:
 
 def episode_lengths(meta) -> dict[int, int]:
     ep = meta.episodes
-    return {int(i): int(t) - int(f) for i, f, t in zip(ep['episode_index'], ep['dataset_from_index'], ep['dataset_to_index'])}
+    return {
+        int(i): int(t) - int(f)
+        for i, f, t in zip(ep['episode_index'], ep['dataset_from_index'], ep['dataset_to_index'])
+    }
 
 
 def episode_stats_from_meta(root: Path, features: dict) -> list[dict]:
     """Per-episode stats {feature: {stat: array}} from the meta/episodes parquet files (columns stats/<feature>/<stat>,
     written at record time by compute_episode_stats; LeRobotDatasetMetadata.episodes does not load them)."""
     import pyarrow.parquet as pq
+
     out = []
     for f in sorted((root / 'meta' / 'episodes').glob('*/*.parquet')):
         t = pq.read_table(f)
@@ -126,14 +137,22 @@ def recompute_root_stats(root: Path, repo_id: str) -> dict:
     from lerobot.datasets.compute_stats import aggregate_stats
     from lerobot.datasets.io_utils import write_stats
     from lerobot.datasets.lerobot_dataset import LeRobotDatasetMetadata
+
     meta = LeRobotDatasetMetadata(repo_id, root=root)
     stats = aggregate_stats(episode_stats_from_meta(root, meta.features))
     if 'observation.state' not in stats:
         raise ValueError(f'{root}: recomputed stats lack observation.state')
     write_stats(stats, root)
-    (root / 'meta' / 'stats_source.json').write_text(json.dumps(dict(
-        method='lerobot.datasets.compute_stats.aggregate_stats over meta/episodes per-episode stats of this root only',
-        episodes=meta.total_episodes, frames=meta.total_frames), indent=1))
+    (root / 'meta' / 'stats_source.json').write_text(
+        json.dumps(
+            dict(
+                method='lerobot.datasets.compute_stats.aggregate_stats over meta/episodes per-episode stats of this root only',
+                episodes=meta.total_episodes,
+                frames=meta.total_frames,
+            ),
+            indent=1,
+        )
+    )
     return stats
 
 
@@ -147,24 +166,29 @@ def main():
     p.add_argument('--collection-config', type=Path, default=ROOT / 'configs/hrc/collection.yaml')
     p.add_argument('--no-require-done', action='store_true', help='also take shard roots without a DONE marker')
     p.add_argument('--limit-roots', type=int, default=None, help='test on the first N roots only')
-    p.add_argument('--debug-holdout-val', type=int, default=0,
-                   help='SMOKE ONLY: move the last N kept train episodes of each dataset to val (manifest '
-                        'split_note=debug_holdout); for the single-split preview root')
+    p.add_argument(
+        '--debug-holdout-val',
+        type=int,
+        default=0,
+        help='SMOKE ONLY: move the last N kept train episodes of each dataset to val (manifest '
+        'split_note=debug_holdout); for the single-split preview root',
+    )
     a = p.parse_args()
     from lerobot.datasets.dataset_tools import delete_episodes, merge_datasets
-    from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
     if 'test' in a.splits:
         raise SystemExit('the test split is never built for training (03/TTr-HL #4)')
     coll = yaml.safe_load(a.collection_config.read_text())
     seed_splits = {k: tuple(v) for k, v in coll['splits'].items()}
-    roots = find_roots(a.src, require_done=not a.no_require_done)[:a.limit_roots]
+    roots = find_roots(a.src, require_done=not a.no_require_done)[: a.limit_roots]
     if not roots:
         raise SystemExit(f'no collection root under {a.src}')
     if a.out.exists() and any(a.out.iterdir()):
         raise SystemExit(f'{a.out} is not empty')
     tmp = a.out / '_filtered'
     tmp.mkdir(parents=True, exist_ok=True)
-    selected = {}                     # (dataset, split) -> [(root, mode, [source episode indices], metas)]
+    selected = {}  # (dataset, split) -> [(root, mode, [source episode indices], metas)]
     dropped, errors = [], []
     for root in roots:
         for mode, dname in MODES.items():
@@ -177,7 +201,9 @@ def main():
                 why = None
                 seed_split = split_of_seed(int(m['seed']), seed_splits)
                 if seed_split != m['split']:
-                    errors.append(f'{root.name}/{mode} ep {i} {m["episode_id"]}: split {m["split"]} but seed {m["seed"]} is {seed_split}')
+                    errors.append(
+                        f'{root.name}/{mode} ep {i} {m["episode_id"]}: split {m["split"]} but seed {m["seed"]} is {seed_split}'
+                    )
                     continue
                 if m['split'] not in a.splits:
                     why = f'split {m["split"]}'
@@ -193,7 +219,9 @@ def main():
                     if g != 'A':
                         why = f'grade {g}'
                 if why:
-                    dropped.append(dict(source_shard=root.name, mode=mode, episode_index=i, episode_id=m['episode_id'], reason=why))
+                    dropped.append(
+                        dict(source_shard=root.name, mode=mode, episode_index=i, episode_id=m['episode_id'], reason=why)
+                    )
                 else:
                     by_split.setdefault(m['split'], []).append(i)
             for split, keep in by_split.items():
@@ -204,7 +232,7 @@ def main():
         for dname in MODES.values():
             items = selected.get((dname, 'train'), [])
             flat = [(k, i) for k, (_, _, keep, _) in enumerate(items) for i in keep]
-            move = flat[-a.debug_holdout_val:]
+            move = flat[-a.debug_holdout_val :]
             for k, i in move:
                 items[k][2].remove(i)
             for k, i in move:
@@ -229,12 +257,27 @@ def main():
             sources.append(ds)
             for i in sorted(keep):
                 m = metas[i]
-                rows.append(dict(dataset=dname, split=split, episode_id=m['episode_id'], task=m['task_name'],
-                                 variant=m['task_variant'], group=m['group'], seed=int(m['seed']), grade=m['_grade'],
-                                 dataset_version=m.get('dataset_version'), schema_version=m.get('schema_version'),
-                                 fault_type=m.get('fault_type'), source_shard=root.name, source_mode=mode,
-                                 source_episode_index=i, frames=lengths[i],
-                                 **({'split_note': m['_split_note']} if m.get('_split_note') else {}), _meta=m))
+                rows.append(
+                    dict(
+                        dataset=dname,
+                        split=split,
+                        episode_id=m['episode_id'],
+                        task=m['task_name'],
+                        variant=m['task_variant'],
+                        group=m['group'],
+                        seed=int(m['seed']),
+                        grade=m['_grade'],
+                        dataset_version=m.get('dataset_version'),
+                        schema_version=m.get('schema_version'),
+                        fault_type=m.get('fault_type'),
+                        source_shard=root.name,
+                        source_mode=mode,
+                        source_episode_index=i,
+                        frames=lengths[i],
+                        **({'split_note': m['_split_note']} if m.get('_split_note') else {}),
+                        _meta=m,
+                    )
+                )
         out = a.out / dname / split
         rid = f'local/{dname}_{split}'
         merged = merge_datasets(sources, output_repo_id=rid, output_dir=out)
@@ -246,25 +289,59 @@ def main():
             for k, r in enumerate(rows):
                 m = r.pop('_meta')
                 r['merged_episode_index'] = k
-                f.write(json.dumps(dict({kk: v for kk, v in m.items() if not kk.startswith('_')}, episode_index=k,
-                                        source_episode_index=r['source_episode_index'], source_shard=r['source_shard'],
-                                        merged_episode_index=k, grade=r['grade'])) + '\n')
+                f.write(
+                    json.dumps(
+                        dict(
+                            {kk: v for kk, v in m.items() if not kk.startswith('_')},
+                            episode_index=k,
+                            source_episode_index=r['source_episode_index'],
+                            source_shard=r['source_shard'],
+                            merged_episode_index=k,
+                            grade=r['grade'],
+                        )
+                    )
+                    + '\n'
+                )
                 manifest.append(r)
         report[f'{dname}/{split}'] = dict(
-            episodes=merged.meta.total_episodes, frames=merged.meta.total_frames,
-            by_task=dict(Counter(r['task'] for r in rows)), by_group=dict(Counter(r['group'] for r in rows)),
+            episodes=merged.meta.total_episodes,
+            frames=merged.meta.total_frames,
+            by_task=dict(Counter(r['task'] for r in rows)),
+            by_group=dict(Counter(r['group'] for r in rows)),
             by_task_variant=dict(Counter(f'{r["task"]}/{r["variant"]}' for r in rows)),
-            frames_by_task={t: sum(r['frames'] for r in rows if r['task'] == t) for t in sorted({r['task'] for r in rows})})
+            frames_by_task={
+                t: sum(r['frames'] for r in rows if r['task'] == t) for t in sorted({r['task'] for r in rows})
+            },
+        )
     shutil.rmtree(tmp, ignore_errors=True)
     with (a.out / 'manifest.jsonl').open('w') as f:
         for r in manifest:
             f.write(json.dumps(r) + '\n')
-    (a.out / 'build_report.json').write_text(json.dumps(dict(
-        src=[str(s) for s in a.src], roots=len(roots), groups=a.groups, tasks=a.tasks, splits=a.splits,
-        debug_holdout_val=a.debug_holdout_val, outputs=report, dropped=dropped,
-        dropped_by_reason=dict(Counter(d['reason'] for d in dropped))), indent=1))
-    print(json.dumps(dict(outputs={k: {kk: v[kk] for kk in ('episodes', 'frames', 'by_group')} for k, v in report.items()},
-                          dropped_by_reason=dict(Counter(d['reason'] for d in dropped))), indent=1))
+    (a.out / 'build_report.json').write_text(
+        json.dumps(
+            dict(
+                src=[str(s) for s in a.src],
+                roots=len(roots),
+                groups=a.groups,
+                tasks=a.tasks,
+                splits=a.splits,
+                debug_holdout_val=a.debug_holdout_val,
+                outputs=report,
+                dropped=dropped,
+                dropped_by_reason=dict(Counter(d['reason'] for d in dropped)),
+            ),
+            indent=1,
+        )
+    )
+    print(
+        json.dumps(
+            dict(
+                outputs={k: {kk: v[kk] for kk in ('episodes', 'frames', 'by_group')} for k, v in report.items()},
+                dropped_by_reason=dict(Counter(d['reason'] for d in dropped)),
+            ),
+            indent=1,
+        )
+    )
 
 
 if __name__ == '__main__':

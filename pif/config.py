@@ -6,7 +6,9 @@ Swappable parts (perception models, ...) register a name with `@register(kind, n
 `{name: <registered name>, ...params}` is turned into an object with `build(kind, section)`. Adding or replacing a
 part = write the class once, then change the config.
 """
+
 from __future__ import annotations
+
 import copy
 from pathlib import Path
 
@@ -21,6 +23,7 @@ def register(kind: str, name: str):
     def deco(cls):
         _REGISTRY.setdefault(kind, {})[name] = cls
         return cls
+
     return deco
 
 
@@ -29,7 +32,9 @@ def build(kind: str, section: dict, **extra):
     try:
         cls = _REGISTRY[kind][section['name']]
     except KeyError:
-        raise KeyError(f"no {kind} named {section.get('name')!r}; registered: {sorted(_REGISTRY.get(kind, {}))}") from None
+        raise KeyError(
+            f"no {kind} named {section.get('name')!r}; registered: {sorted(_REGISTRY.get(kind, {}))}"
+        ) from None
     return cls(**params, **extra)
 
 

@@ -6,18 +6,19 @@ target_radius) is the target; the robot moves in one diagonal move to a ready po
 re-targets whenever the forecast points at another spot (safety on the observed person, follow_step). Once the coaster
 is down (observed) it keeps closing in on the ready point of the real coaster, lowered to just above the place height,
 while the hand withdraws; once the hand has left (observed), one move to just above the coaster, then lower."""
+
 import numpy as np
 
 from intent_policy.experts.base_expert import BaseExpert
-from intent_policy.scenarios.i1 import CUPS, COASTER_T, SPOTS
-from intent_policy.shared.sim_env import TRAVEL_Z, GRIP_CLOSED, GRASP_DZ
-from intent_policy.shared.forecast_planner import TARGET_RADIUS, FOLLOW_GOAL_CLEAR, SSM_V2
+from intent_policy.scenarios.i1 import COASTER_T, CUPS, SPOTS
+from intent_policy.shared.forecast_planner import FOLLOW_GOAL_CLEAR, SSM_V2, TARGET_RADIUS
+from intent_policy.shared.sim_env import GRASP_DZ, GRIP_CLOSED, TRAVEL_Z
 
-FOLLOW_Z = .80
-FOLLOW_CLEAR_Z = .84
-READY_DY = FOLLOW_GOAL_CLEAR       # 68/QĐ-DL B.2: ready point this far on the robot side (+y) of the forecast spot
-READY_Z = FOLLOW_CLEAR_Z           # same height as the former forecast following
-PLACE_PRE_DZ = .03                 # forecast placement: diagonal move ends this far above the place height, then lower
+FOLLOW_Z = 0.80
+FOLLOW_CLEAR_Z = 0.84
+READY_DY = FOLLOW_GOAL_CLEAR  # 68/QĐ-DL B.2: ready point this far on the robot side (+y) of the forecast spot
+READY_Z = FOLLOW_CLEAR_Z  # same height as the former forecast following
+PLACE_PRE_DZ = 0.03  # forecast placement: diagonal move ends this far above the place height, then lower
 
 
 class Expert(BaseExpert):
@@ -28,11 +29,12 @@ class Expert(BaseExpert):
         ep.coaster_down = [False] * 3
         remaining = list(CUPS)
         for r in range(3):
-            cup = min(remaining, key=lambda c: np.linalg.norm(ep.pos(c)[:2] - ep.tcp()[:2])); remaining.remove(cup)
+            cup = min(remaining, key=lambda c: np.linalg.norm(ep.pos(c)[:2] - ep.tcp()[:2]))
+            remaining.remove(cup)
             co = f'coaster{2 - r}'
             yield from ep.goto(np.r_[ep.pos(cup)[:2], TRAVEL_Z], 'approach')
-            ep.event('robot_prepared', cup=cup)      # log only: the person reads events.py, not this (09/QĐ-KT)
-            yield from ep.wait(lambda: ep.hand_speed > .05, 'wait_hand_motion')     # observable cue
+            ep.event('robot_prepared', cup=cup)  # log only: the person reads events.py, not this (09/QĐ-KT)
+            yield from ep.wait(lambda: ep.hand_speed > 0.05, 'wait_hand_motion')  # observable cue
             ep.event('hand_motion_observed', round=r)
             yield from ep.pick(cup)
             yield from ep.goto(np.r_[ep.tcp()[:2], FOLLOW_Z], 'lift', GRIP_CLOSED)
@@ -46,20 +48,26 @@ class Expert(BaseExpert):
             # wait for the hand to leave the coaster; yield (back off smoothly) if the withdrawing arm comes close.
             # Forecast: keep closing in on the ready point of the coaster now observed down, lowered to just above
             # the place height (same safety)
-            while np.linalg.norm(np.asarray(ep.pose['palm'])[:2] - target()[:2]) <= .15:
-                goal = ep.tcp() if not self.forecast_mode else self.ready_point(
-                    target(), target()[2] + COASTER_T / 2 + .037 + .008 + GRASP_DZ + PLACE_PRE_DZ)
+            while np.linalg.norm(np.asarray(ep.pose['palm'])[:2] - target()[:2]) <= 0.15:
+                goal = (
+                    ep.tcp()
+                    if not self.forecast_mode
+                    else self.ready_point(
+                        target(), target()[2] + COASTER_T / 2 + 0.037 + 0.008 + GRASP_DZ + PLACE_PRE_DZ
+                    )
+                )
                 yield self.plan.follow_step(goal, 'wait_hand_clear', GRIP_CLOSED)
             ep.event('hand_clear', round=r)
-            place_z = target()[2] + COASTER_T / 2 + .037 + .008 + GRASP_DZ
-            if self.forecast_mode:          # from the ready point: one move to just above the coaster
+            place_z = target()[2] + COASTER_T / 2 + 0.037 + 0.008 + GRASP_DZ
+            if self.forecast_mode:  # from the ready point: one move to just above the coaster
                 yield from ep.goto(lambda: np.r_[target()[:2], place_z + PLACE_PRE_DZ], 'move', GRIP_CLOSED)
             else:
                 yield from ep.goto(lambda: np.r_[target()[:2], TRAVEL_Z], 'move', GRIP_CLOSED)
             yield from ep.goto(lambda: np.r_[target()[:2], place_z], 'lower', GRIP_CLOSED)
-            yield from ep.open_gripper(); ep.event('cup_on_coaster', round=r, cup=cup)
+            yield from ep.open_gripper()
+            ep.event('cup_on_coaster', round=r, cup=cup)
             yield from ep.goto(lambda: np.r_[target()[:2], TRAVEL_Z], 'retreat')
-        yield from ep.goto(np.array([.28, .05, .82]), 'home')
+        yield from ep.goto(np.array([0.28, 0.05, 0.82]), 'home')
         ep.phase = 'done'
 
     def _spots(self):
@@ -71,7 +79,7 @@ class Expert(BaseExpert):
         """Coaster spots with no coaster on them yet (observed positions of the coasters other than the carried one)."""
         ep = self.ep
         down = [ep.pos(f'coaster{i}')[:2] for i in range(3) if f'coaster{i}' != carried]
-        return {i: s for i, s in enumerate(self._spots()) if all(np.linalg.norm(c - s) > .03 for c in down)}
+        return {i: s for i, s in enumerate(self._spots()) if all(np.linalg.norm(c - s) > 0.03 for c in down)}
 
     def forecast_spot(self, free):
         """FOLLOW reading as a target cue (54/QĐ-DL): free spot nearest the forecast palm (1 s wrist end point + the
@@ -92,7 +100,7 @@ class Expert(BaseExpert):
         ep = self.ep
         spot = None
         while not ep.coaster_down[r]:
-            if np.linalg.norm(ep.pos(co) - ep.initial[co]) > .01:          # coaster off the stack: being carried
+            if np.linalg.norm(ep.pos(co) - ep.initial[co]) > 0.01:  # coaster off the stack: being carried
                 guess = self.forecast_spot(self.free_spots(co))
                 if guess is not None and guess != spot:
                     spot = guess
@@ -105,14 +113,19 @@ class Expert(BaseExpert):
     @staticmethod
     def ready_point(xy, z=READY_Z):
         """Ready point of a coaster spot: READY_DY on the robot side (+y) of it, at height `z`."""
-        dy = float(SSM_V2['follow_goal_clear_m']) if SSM_V2['follow'] else READY_DY   # QD-DL-78: closer under SSM v2
+        dy = float(SSM_V2['follow_goal_clear_m']) if SSM_V2['follow'] else READY_DY  # QD-DL-78: closer under SSM v2
         return np.r_[xy[0], xy[1] + dy, z]
 
     def cups_on(self):
-        ep = self.ep; n = 0
+        ep = self.ep
+        n = 0
         for r in range(3):
             co = ep.pos(f'coaster{2 - r}')
-            if any(np.linalg.norm(ep.pos(c)[:2] - co[:2]) < .02 and abs(ep.pos(c)[2] - (co[2] + COASTER_T / 2 + .037 + .008)) < .01 for c in CUPS):
+            if any(
+                np.linalg.norm(ep.pos(c)[:2] - co[:2]) < 0.02
+                and abs(ep.pos(c)[2] - (co[2] + COASTER_T / 2 + 0.037 + 0.008)) < 0.01
+                for c in CUPS
+            ):
                 n += 1
         return n
 
@@ -122,4 +135,7 @@ class Expert(BaseExpert):
         return ok, None if ok else f'cups_on_coasters_{n}_of_3'
 
     def extra(self):
-        return {'cups_on_coasters': self.cups_on(), 'human_motion_source': getattr(self.ep, 'human_motion_source', None)}
+        return {
+            'cups_on_coasters': self.cups_on(),
+            'human_motion_source': getattr(self.ep, 'human_motion_source', None),
+        }

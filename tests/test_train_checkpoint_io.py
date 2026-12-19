@@ -1,4 +1,3 @@
-import json
 import subprocess
 from pathlib import Path
 
@@ -12,15 +11,18 @@ def write_checkpoint(path, payload=b'optimizer-and-model'):
         (d / 'training_state.pt').write_bytes(payload)
         (d / 'pretrained_model').mkdir()
         (d / 'pretrained_model/config.json').write_text('{}')
+
     publish_checkpoint(path, write)
 
 
 def test_failed_save_preserves_previous_checkpoint(tmp_path):
     target = tmp_path / 'last'
     write_checkpoint(target)
+
     def fail(d):
         (d / 'training_state.pt').write_bytes(b'partial')
         raise OSError('disk full')
+
     with pytest.raises(OSError):
         publish_checkpoint(target, fail)
     verify_checkpoint(target)
@@ -50,12 +52,16 @@ def test_backup_rejects_corruption(tmp_path):
 
 def test_parallel_launcher_does_not_wait_for_forever_uploader(tmp_path):
     script = (Path(__file__).parents[1] / 'workstation/rent/run_train_m0m1.sh').read_text()
-    block = script[script.index('# Wait only for training children'):script.index('[ $FAIL = 0 ]')]
+    block = script[script.index('# Wait only for training children') : script.index('[ $FAIL = 0 ]')]
     prefix = '''set -euo pipefail
 RUN="$1"; MODELS="M0 M1-noH M1"; PARALLEL=1; NW=1; CKPT_EVERY_S=100
 run_one() { sleep 0.05; printf 'step=2\\nTRAIN_FINISHED\\n' > "$RUN/$1.log"; }
 ckpt_upload() { echo backup > "$RUN/backup"; }
 '''
-    subprocess.run(['bash', '-c', prefix + block + '\ntest "$FAIL" = 0', '_', str(tmp_path)],
-                   check=True, timeout=5, capture_output=True)
+    subprocess.run(
+        ['bash', '-c', prefix + block + '\ntest "$FAIL" = 0', '_', str(tmp_path)],
+        check=True,
+        timeout=5,
+        capture_output=True,
+    )
     assert (tmp_path / 'backup').exists()

@@ -10,6 +10,7 @@ policy input. Windows are configured in configs/policy/m_star.yaml `decision_los
 Event names / spans follow the decisive windows of 17/QĐ-HL P1 (docs/reports/M1_P1_OVERFIT_2026-11-19.md §1) and the
 span of 19/QĐ-HL III.3 (onset +1 s, switch +-1 s).
 """
+
 import numpy as np
 
 
@@ -23,10 +24,18 @@ def episode_windows(meta: dict, windows: dict) -> list[tuple[float, float, str]]
         names = set(w['events'])
         match, exclude = w.get('match') or {}, w.get('exclude') or {}
         for ev in meta.get('events', []):
-            if ev['event'] in names or (ev['event'] == 'phase' and 'phase_basis_forecast' in names and ev.get('basis') == 'forecast'):
+            if ev['event'] in names or (
+                ev['event'] == 'phase' and 'phase_basis_forecast' in names and ev.get('basis') == 'forecast'
+            ):
                 if not _payload_ok(ev, match.get(ev['event']), exclude.get(ev['event'])):
                     continue
-                out.append((float(ev['t']) - float(w.get('t_before', 0.0)), float(ev['t']) + float(w.get('t_after', 0.0)), kind))
+                out.append(
+                    (
+                        float(ev['t']) - float(w.get('t_before', 0.0)),
+                        float(ev['t']) + float(w.get('t_after', 0.0)),
+                        kind,
+                    )
+                )
     return out
 
 

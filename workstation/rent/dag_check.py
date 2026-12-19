@@ -19,20 +19,27 @@ Per (model, task), from <dag>/<model>/<task>_*/collection_reports/*.jsonl and th
      - task-specific: I2 / C2 / I1 / C1 / W3 takeovers only by that task's resume expert (episode_id task = cell task)
 I3 has no takeover expert: it must not appear (any I3 row = fail).
 """
-import argparse, glob, json, os, sys
+
+import argparse
+import glob
+import json
+import os
+import sys
 from collections import Counter
 
 import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-TRIGGERS = {'still', 'overdue', 'wrong_state', 'stall', 'no_progress', 'failure_replay'}   # failure_replay: 27/QĐ-KT #20
+TRIGGERS = {'still', 'overdue', 'wrong_state', 'stall', 'no_progress', 'failure_replay'}  # failure_replay: 27/QĐ-KT #20
 TH = dict(min_accept=0.40, max_expert_failed=0.30, excess={'pilot': 0.375, 'full': 0.25})
 
 
 def val_csr(ev, m, t):
     n = s = 0
     for f in glob.glob(f'{ev}/val0_{m}/n1_{t}*/summary.json'):
-        a = json.load(open(f))[0]['aggregated']; n += a['n_episodes']; s += a['n_success']
+        a = json.load(open(f))[0]['aggregated']
+        n += a['n_episodes']
+        s += a['n_success']
     return s / n if n else None
 
 
@@ -73,7 +80,7 @@ def check_cell(dag, m, t, stage, ev, dcfg, fps):
             label_errs.append(f'{eid}: frames {n} vs duration {dur} s x {fps}')
         if any(ev_.get('t', 0) < -1e-6 for ev_ in e.get('events', [])):
             label_errs.append(f'{eid}: event before takeover')
-    if rows and st['replay_diverged'] / len(rows) > .10:      # #20: pass 2 must reproduce pass 1 (same seed, same machine)
+    if rows and st['replay_diverged'] / len(rows) > 0.10:  # #20: pass 2 must reproduce pass 1 (same seed, same machine)
         errs.append(f"replay diverged {st['replay_diverged']}/{len(rows)} > 0.10")
     if len(eps) != st['accepted']:
         label_errs.append(f'accepted rows {st["accepted"]} != episodes on disk {len(eps)}')
@@ -84,28 +91,44 @@ def check_cell(dag, m, t, stage, ev, dcfg, fps):
     excess = None if share is None or csr is None else share - (1 - csr)
     if t == 'I3' and rows:
         errs.append('I3 has no takeover expert but rows exist')
-    exc = (dcfg.get('gate_exceptions') or {}).get(f'{m}/{t}', {})     # 28/QĐ-KT sửa đổi 4
+    exc = (dcfg.get('gate_exceptions') or {}).get(f'{m}/{t}', {})  # 28/QĐ-KT sửa đổi 4
     min_acc = float(exc.get('min_accept', TH['min_accept']))
     if to:
         if acc < min_acc:
             errs.append(f'expert success {acc:.2f} < {min_acc}')
         if ef > TH['max_expert_failed']:
             errs.append(f'expert_failed {ef:.2f} > {TH["max_expert_failed"]}')
-    replay_only = bool(trig) and set(trig) <= {'failure_replay'}   # 27/QĐ-KT #20: takeovers happen only on failed rollouts by construction
+    replay_only = bool(trig) and set(trig) <= {
+        'failure_replay'
+    }  # 27/QĐ-KT #20: takeovers happen only on failed rollouts by construction
     if excess is not None and excess > TH['excess'][stage] and not replay_only:
         errs.append(f'takeover share {share:.2f} - (1 - CSR_val {csr:.2f}) = {excess:.2f} > {TH["excess"][stage]}')
     if label_errs:
         errs.append(f'{len(label_errs)} label errors')
-    return dict(model=m, task=t, seeds=len(rows), status=dict(st), takeovers=to, triggers=dict(trig),
-                expert_success=None if acc is None else round(acc, 3), expert_failed=None if ef is None else round(ef, 3),
-                csr_val=None if csr is None else round(csr, 3), takeover_share=None if share is None else round(share, 3),
-                ok=not errs, errors=errs, label_errors=label_errs[:20])
+    return dict(
+        model=m,
+        task=t,
+        seeds=len(rows),
+        status=dict(st),
+        takeovers=to,
+        triggers=dict(trig),
+        expert_success=None if acc is None else round(acc, 3),
+        expert_failed=None if ef is None else round(ef, 3),
+        csr_val=None if csr is None else round(csr, 3),
+        takeover_share=None if share is None else round(share, 3),
+        ok=not errs,
+        errors=errs,
+        label_errors=label_errs[:20],
+    )
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--dag', required=True); p.add_argument('--ev', required=True); p.add_argument('--quotas', required=True)
-    p.add_argument('--stage', choices=['pilot', 'full'], required=True); p.add_argument('--out', required=True)
+    p.add_argument('--dag', required=True)
+    p.add_argument('--ev', required=True)
+    p.add_argument('--quotas', required=True)
+    p.add_argument('--stage', choices=['pilot', 'full'], required=True)
+    p.add_argument('--out', required=True)
     a = p.parse_args()
     dcfg = yaml.safe_load(open(f'{ROOT}/configs/hrc/dagger.yaml'))
     fps = yaml.safe_load(open(f'{ROOT}/configs/hrc/collection.yaml'))['fps']
@@ -113,9 +136,12 @@ def main():
     res = [check_cell(a.dag, m, t, a.stage, a.ev, dcfg, fps) for m, tq in q.items() for t in tq]
     json.dump(dict(stage=a.stage, thresholds=TH, cells=res), open(a.out, 'w'), indent=1)
     for r in res:
-        print(f"DAGCHECK {a.stage} {r['model']} {r['task']} {'OK' if r['ok'] else 'FAIL'} seeds={r['seeds']} takeovers={r['takeovers']} "
-              f"expert_success={r['expert_success']} expert_failed={r['expert_failed']} share={r['takeover_share']} "
-              f"csr_val={r['csr_val']} triggers={json.dumps(r['triggers'])} {'; '.join(r['errors'])}", flush=True)
+        print(
+            f"DAGCHECK {a.stage} {r['model']} {r['task']} {'OK' if r['ok'] else 'FAIL'} seeds={r['seeds']} takeovers={r['takeovers']} "
+            f"expert_success={r['expert_success']} expert_failed={r['expert_failed']} share={r['takeover_share']} "
+            f"csr_val={r['csr_val']} triggers={json.dumps(r['triggers'])} {'; '.join(r['errors'])}",
+            flush=True,
+        )
         for le in r['label_errors'][:5]:
             print(f'  LABEL {r["model"]} {r["task"]}: {le}', flush=True)
     sys.exit(0 if all(r['ok'] for r in res) else 1)

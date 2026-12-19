@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "intent-policy"
+version = "1.0.0"
+description = "Forecast-aware ACT policies for human-robot collaboration on a tabletop UR3e in MuJoCo"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+dependencies = [
+    "mujoco==3.3.7",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "PyYAML>=6",
+    "glfw==2.10.2",
+    "PyOpenGL==3.1.10",
+    "Pillow>=10",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[tool.setuptools.packages.find]
+include = ["intent_policy*", "pif*", "tools*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["third_party", "outputs", "_archive", ".deps", ".cache", "docs"]
+
+[tool.ruff.format]
+quote-style = "preserve"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "W"]
+ignore = [
+    "E731",  # lambda assignment: used for short kinematic helpers
+    "E741",  # single-letter names (l, I) follow the math in the papers
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["intent_policy", "pif", "tools"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+addopts = "-ra"
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]

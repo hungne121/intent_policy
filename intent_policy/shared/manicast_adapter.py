@@ -12,16 +12,18 @@ recorder) reads the effective forecast, so the policy sees exactly what the expe
 The forecast is computed in both modes so both datasets share one schema; only the `forecast` mode hands it to
 the expert (`Episode.forecast_for_expert`). The observed expert never reads it.
 """
+
 import numpy as np
 
-from intent_policy.shared.sim_env import HORIZONS, DT, JOINTS
+from intent_policy.shared.sim_env import DT, HORIZONS, JOINTS
 
-HISTORY_FRAMES = 9                  # 0.4 s of history at 20 Hz (ManiCast input)
+HISTORY_FRAMES = 9  # 0.4 s of history at 20 Hz (ManiCast input)
 
 
 def check_joint_order():
     """The adapter's joint order must be ManiCast's (intent/manicast_intent.py MANICAST)."""
     from intent_policy.intent.manicast_intent import MANICAST
+
     if list(JOINTS) != list(MANICAST):
         raise RuntimeError(f'joint order {JOINTS} != ManiCast {MANICAST}')
 
@@ -29,26 +31,27 @@ def check_joint_order():
 class ManiCastAdapter:
     def __init__(self, predictor, injector=None):
         self.predictor = predictor
-        self.injector = injector    # N5 fault injector or None
-        self.raw_forecast = None    # [10, 6, 3] ManiCast world positions
-        self.raw_offsets = None     # [10, 6, 3] ManiCast displacement from the current pose (model output)
-        self.forecast = None        # [10, 6, 3] effective world positions handed on
+        self.injector = injector  # N5 fault injector or None
+        self.raw_forecast = None  # [10, 6, 3] ManiCast world positions
+        self.raw_offsets = None  # [10, 6, 3] ManiCast displacement from the current pose (model output)
+        self.forecast = None  # [10, 6, 3] effective world positions handed on
         self.offsets = None
-        self.fault_strength = 0.    # 0 outside a fault window
-        self.computed_at = None     # episode time (s) of the last valid forecast
+        self.fault_strength = 0.0  # 0 outside a fault window
+        self.computed_at = None  # episode time (s) of the last valid forecast
         self.valid = False
         if predictor is not None:
             check_joint_order()
 
-    def update(self, history, t, hand_speed=0., arm='r', used_last_tick=False):
+    def update(self, history, t, hand_speed=0.0, arm='r', used_last_tick=False):
         """history: list of [6, 3] world keypoints, newest last. Recomputed once per control tick (20 Hz)."""
         self.valid = False
-        self.fault_strength = 0.
+        self.fault_strength = 0.0
         raw = None
         if self.predictor is not None and len(history) >= HISTORY_FRAMES:
             from intent_policy.intent.manicast_intent import forecast_xi
+
             hist = np.stack(history[-HISTORY_FRAMES:])
-            offsets = np.asarray(forecast_xi(hist, self.predictor, 1. / DT, HORIZONS)[-1], float)
+            offsets = np.asarray(forecast_xi(hist, self.predictor, 1.0 / DT, HORIZONS)[-1], float)
             if offsets.shape == (len(HORIZONS), hist.shape[1], 3) and np.isfinite(offsets).all():
                 raw = hist[-1][None] + offsets
                 self.raw_offsets, self.raw_forecast = offsets, raw
@@ -59,7 +62,7 @@ class ManiCastAdapter:
         if eff is None:
             return None
         self.forecast = eff
-        self.offsets = self.raw_offsets if eff is raw else eff - current[None]   # bit-identical without a fault
+        self.offsets = self.raw_offsets if eff is raw else eff - current[None]  # bit-identical without a fault
         self.computed_at = float(t)
         self.valid = True
         return self.forecast
@@ -70,4 +73,5 @@ class ManiCastAdapter:
 
 def load_predictor():
     from intent_policy.intent.manicast_intent import load_forecaster
+
     return load_forecaster()

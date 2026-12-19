@@ -14,7 +14,9 @@ WaistLBack are the shoulder midpoint plus the mean marker offsets measured on Co
 Our data are 10 Hz: the 0.4 s history is resampled to 25 Hz by linear interpolation **between observed frames
 only** (causal); the 25 Hz output is read at the 10 Hz times we need.
 """
+
 from __future__ import annotations
+
 import sys
 
 import numpy as np
@@ -23,8 +25,8 @@ import torch
 from pif.utils import resolve
 
 MANICAST_JOINTS = ('BackTop', 'LShoulderBack', 'RShoulderBack', 'LElbowOut', 'RElbowOut', 'LWristOut', 'RWristOut')
-OUR_JOINTS = (None, 'l_shoulder', 'r_shoulder', 'l_elbow', 'r_elbow', 'l_wrist', 'r_wrist')   # BackTop from offsets
-TO_COMAD = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]], float)   # (x_c, y_c, z_c) = (y, z, x)
+OUR_JOINTS = (None, 'l_shoulder', 'r_shoulder', 'l_elbow', 'r_elbow', 'l_wrist', 'r_wrist')  # BackTop from offsets
+TO_COMAD = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]], float)  # (x_c, y_c, z_c) = (y, z, x)
 
 
 class ManiCastForecaster:
@@ -34,11 +36,24 @@ class ManiCastForecaster:
         if root not in sys.path:
             sys.path.insert(0, root)
         from model.manicast import ManiCast
+
         m = f['model']
-        self.net = ManiCast(3, m['input_n'], m['output_n'], m['st_gcnn_dropout'], 7, m['n_tcnn_layers'],
-                            m['tcnn_kernel_size'], m['tcnn_dropout'])
-        ck = resolve(f['checkpoint_path']) if f.get('checkpoint_path') else resolve(f['repo']) / 'model_checkpoints' / f['checkpoint']
-        self.net.load_state_dict(torch.load(ck, map_location='cpu'))     # checkpoint_path: our fine-tuned weights
+        self.net = ManiCast(
+            3,
+            m['input_n'],
+            m['output_n'],
+            m['st_gcnn_dropout'],
+            7,
+            m['n_tcnn_layers'],
+            m['tcnn_kernel_size'],
+            m['tcnn_dropout'],
+        )
+        ck = (
+            resolve(f['checkpoint_path'])
+            if f.get('checkpoint_path')
+            else resolve(f['repo']) / 'model_checkpoints' / f['checkpoint']
+        )
+        self.net.load_state_dict(torch.load(ck, map_location='cpu'))  # checkpoint_path: our fine-tuned weights
         self.net.eval()
         self.rate, self.input_n, self.output_n = float(m['rate_hz']), m['input_n'], m['output_n']
         self.back_off = np.asarray(f['offsets']['backtop_minus_shoulder_mid'], float)
@@ -54,7 +69,7 @@ class ManiCastForecaster:
 
     @staticmethod
     def from_comad(x: np.ndarray) -> np.ndarray:
-        return x @ TO_COMAD                          # inverse of a rotation = transpose
+        return x @ TO_COMAD  # inverse of a rotation = transpose
 
     # ------------------------------------------------------------------ forecast
     @torch.no_grad()
@@ -67,13 +82,18 @@ class ManiCastForecaster:
         """markers [B, n, 7, 3], waist [B, n, 3] observed at times t_hist [n] (s, last = now, any rate);
         returns the forecast markers at future times t_out [k] (s after now), [B, k, 7, 3], CoMaD axes, absolute."""
         dt = 1.0 / self.rate
-        ts = t_hist[-1] - dt * np.arange(self.input_n - 1, -1, -1)        # model input times, all <= now (causal)
+        ts = t_hist[-1] - dt * np.arange(self.input_n - 1, -1, -1)  # model input times, all <= now (causal)
         flat = markers.reshape(len(markers), len(t_hist), -1)
-        res = np.stack([np.stack([np.interp(ts, t_hist, flat[b, :, d]) for d in range(flat.shape[2])], 1)
-                        for b in range(len(flat))]).reshape(len(markers), self.input_n, 7, 3)
+        res = np.stack(
+            [
+                np.stack([np.interp(ts, t_hist, flat[b, :, d]) for d in range(flat.shape[2])], 1)
+                for b in range(len(flat))
+            ]
+        ).reshape(len(markers), self.input_n, 7, 3)
         ref = waist[:, -1][:, None, None]
-        out = self.predict_comad(res - ref) + ref                           # [B, output_n, 7, 3]
+        out = self.predict_comad(res - ref) + ref  # [B, output_n, 7, 3]
         t_model = dt * np.arange(1, self.output_n + 1)
         o = out.reshape(len(out), self.output_n, -1)
-        return np.stack([np.stack([np.interp(t_out, t_model, o[b, :, d]) for d in range(o.shape[2])], 1)
-                         for b in range(len(o))]).reshape(len(out), len(t_out), 7, 3)
+        return np.stack(
+            [np.stack([np.interp(t_out, t_model, o[b, :, d]) for d in range(o.shape[2])], 1) for b in range(len(o))]
+        ).reshape(len(out), len(t_out), 7, 3)

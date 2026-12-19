@@ -11,5 +11,5 @@ tar czf "$OUT" --exclude='__pycache__' --exclude='*.pyc' \
   outputs/_inputs/human_motion/hymotion_ten_tasks_2026-10-30/hymotion_out outputs/_inputs/hymotion_v2_candidates/hymotion_out \
   outputs/_inputs/human_motion/v6_sim_motion outputs/.cache/visual_textures \
   third_party/manicast/model third_party/manicast/utils third_party/manicast/model_checkpoints \
-  -C /home/hungdao/ur_ws/src/lerobot/src lerobot
+  -C "${LEROBOT_SRC:-../lerobot/src}" lerobot
 ls -la "$OUT"

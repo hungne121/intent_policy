@@ -1,4 +1,5 @@
 """Wait for the MuJoCo 3.3.7 passive render thread before Python/GLFW teardown."""
+
 import signal
 import threading
 from typing import Any
@@ -17,10 +18,12 @@ def launch_viewer(model: Any, data: Any) -> tuple[Any, threading.Thread]:
     This small version-specific adapter is isolated from robot/control code.
     """
     from mujoco import viewer
+
     before = set(threading.enumerate())
     handle = viewer.launch_passive(model, data)
-    threads = [t for t in threading.enumerate() if t not in before
-               and getattr(t, '_target', None) is viewer._launch_internal]
+    threads = [
+        t for t in threading.enumerate() if t not in before and getattr(t, '_target', None) is viewer._launch_internal
+    ]
     if len(threads) != 1:
         handle.close()
         raise RuntimeError('Cannot identify passive viewer thread; expected MuJoCo 3.3.7 Linux launcher')

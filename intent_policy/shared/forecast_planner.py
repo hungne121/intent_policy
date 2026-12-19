@@ -9,9 +9,10 @@ One forecast, two readings ("tuy hai mà một", user 16/11):
 The FSM still confirms phase changes only from observed events. In the `observed` mode the planner gets no
 forecast: FOLLOW readings return None and AVOID tests only the observed wrist.
 """
+
 import numpy as np
 
-from intent_policy.shared.sim_env import INTENT, BASE_XY, STATION
+from intent_policy.shared.sim_env import BASE_XY, INTENT, STATION
 
 MIN_HAND_SPEED = float(INTENT['min_hand_speed_m_s'])
 TARGET_RADIUS = float(INTENT['target_radius_m'])
@@ -21,7 +22,7 @@ FOLLOW_INDEX = int(INTENT['follow_point_index'])
 SAFETY_BAND = float(INTENT['safety_band_m'])
 FOLLOW_GOAL_CLEAR = float(INTENT['follow_goal_clear_m'])
 EMERGENCY_CLEAR = float(INTENT['emergency_clear_m'])
-SSM_V2 = STATION['ssm_v2']                       # QD-DL-78; read per call so tools can switch it on in-process
+SSM_V2 = STATION['ssm_v2']  # QD-DL-78; read per call so tools can switch it on in-process
 SSM_REACTION = float(STATION['predictive_avoidance']['ssm_reaction_s'])
 
 
@@ -30,19 +31,21 @@ def approach_speed(ep):
     unit vector from the closest arm point to the closest robot point (ISO/TS 15066:2016 5.5.4: v_h is the person's
     speed in the direction of the robot). No pair in range: the full observed speed (conservative)."""
     from intent_policy.shared.sim_env import DT
+
     hist = ep.history[-5:]
     if len(hist) < 2:
-        return 0.
+        return 0.0
     w = np.asarray(hist, float)[:, ep.wrist_index()]
     v = (w[-1] - w[0]) / (DT * (len(w) - 1))
     ep.validator.robot_near_human(include_held=True)
     away = ep.validator.away
-    return float(np.linalg.norm(v)) if away is None else max(0., float(np.dot(v, away)))
+    return float(np.linalg.norm(v)) if away is None else max(0.0, float(np.dot(v, away)))
 
 
 def ssm_distance(ep, floor):
     """QD-DL-78 one rule for every task: S = floor + v_h,approach (T_r + T_s), T_s = robot speed / work_accel."""
     from intent_policy.shared.cartesian_controller import WORK_ACCEL
+
     t_stop = float(np.linalg.norm(ep.controller.follower.velocity)) / WORK_ACCEL
     return float(floor) + approach_speed(ep) * (SSM_REACTION + t_stop)
 
@@ -70,7 +73,7 @@ class ForecastPlanner:
         return None if f is None else f[:, self.ep.wrist_index()]
 
     # ---------------------------------------------------------------- FOLLOW reading
-    def follow_point(self, offset=(0., 0., 0.)):
+    def follow_point(self, offset=(0.0, 0.0, 0.0)):
         """1 s end point of the forecast wrist trajectory + a fixed task offset; None if inactive."""
         if not self.active():
             return None
@@ -104,9 +107,10 @@ class ForecastPlanner:
             if dist < EMERGENCY_CLEAR:
                 # back off horizontally towards the robot base (always the side away from the person at this
                 # station; a straight-up escape runs into the arm's reach limit), at work pace
-                tcp = ep.tcp(); v = np.r_[np.asarray(BASE_XY) - tcp[:2], 0.]
+                tcp = ep.tcp()
+                v = np.r_[np.asarray(BASE_XY) - tcp[:2], 0.0]
                 v /= max(float(np.linalg.norm(v)), 1e-9)
-                return ep.command_to(tcp + v * (EMERGENCY_CLEAR - dist + .03), phase + '_safety', grip)
+                return ep.command_to(tcp + v * (EMERGENCY_CLEAR - dist + 0.03), phase + '_safety', grip)
             return ep.command_to(ep.tcp(), phase + '_safety', grip, following=True)
         return ep.command_to(self.clear_goal(goal), phase, grip, following=True)
 
@@ -121,7 +125,7 @@ class ForecastPlanner:
         for _ in range(40):
             if np.linalg.norm(goal[:2] - w) >= clear:
                 break
-            goal[:2] += v * .01
+            goal[:2] += v * 0.01
         return goal
 
     # ---------------------------------------------------------------- AVOID reading

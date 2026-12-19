@@ -15,6 +15,7 @@ Definitions
   `meta/hrc_sidecar/episode_<index>.npz` (diagnostics, never a policy input).
 - No ground-truth human future, target label, case label or task id is a frame feature.
 """
+
 from intent_policy.shared.sim_env import JOINTS
 
 N_JOINTS = len(JOINTS)
@@ -24,27 +25,67 @@ HISTORY = 9
 
 def features(cameras, image_hw):
     h, w = image_hw
-    f = {f'observation.images.{c}': {'dtype': 'video', 'shape': (h, w, 3), 'names': ['height', 'width', 'channels']}
-         for c in cameras}
-    f.update({
-        'observation.state': {'dtype': 'float32', 'shape': (13,),
-                              'names': [f'q{i}' for i in range(6)] + [f'qd{i}' for i in range(6)] + ['gripper']},
-        'action': {'dtype': 'float32', 'shape': (7,), 'names': [f'q{i}_target' for i in range(6)] + ['gripper_cmd']},
-        'observation.tcp_pose': {'dtype': 'float32', 'shape': (7,), 'names': ['x', 'y', 'z', 'qw', 'qx', 'qy', 'qz']},
-        'observation.tcp_reference': {'dtype': 'float32', 'shape': (3,), 'names': ['x', 'y', 'z']},
-        'observation.tcp_reference_valid': {'dtype': 'float32', 'shape': (1,), 'names': ['valid']},
-        'observation.human_pose': {'dtype': 'float32', 'shape': (N_JOINTS * 3,), 'names': [f'{j}_{a}' for j in JOINTS for a in 'xyz']},
-        'observation.human_history': {'dtype': 'float32', 'shape': (HISTORY * N_JOINTS * 3,), 'names': None},
-        'observation.human_history_valid': {'dtype': 'float32', 'shape': (1,), 'names': ['valid']},
-        'observation.human_forecast': {'dtype': 'float32', 'shape': (HORIZONS * N_JOINTS * 3,), 'names': None},
-        'observation.forecast_valid': {'dtype': 'float32', 'shape': (1,), 'names': ['valid']},
-        'observation.forecast_age': {'dtype': 'float32', 'shape': (1,), 'names': ['seconds']},
-        'observation.forecast_provided': {'dtype': 'float32', 'shape': (1,), 'names': ['provided']},
-    })
+    f = {
+        f'observation.images.{c}': {'dtype': 'video', 'shape': (h, w, 3), 'names': ['height', 'width', 'channels']}
+        for c in cameras
+    }
+    f.update(
+        {
+            'observation.state': {
+                'dtype': 'float32',
+                'shape': (13,),
+                'names': [f'q{i}' for i in range(6)] + [f'qd{i}' for i in range(6)] + ['gripper'],
+            },
+            'action': {
+                'dtype': 'float32',
+                'shape': (7,),
+                'names': [f'q{i}_target' for i in range(6)] + ['gripper_cmd'],
+            },
+            'observation.tcp_pose': {
+                'dtype': 'float32',
+                'shape': (7,),
+                'names': ['x', 'y', 'z', 'qw', 'qx', 'qy', 'qz'],
+            },
+            'observation.tcp_reference': {'dtype': 'float32', 'shape': (3,), 'names': ['x', 'y', 'z']},
+            'observation.tcp_reference_valid': {'dtype': 'float32', 'shape': (1,), 'names': ['valid']},
+            'observation.human_pose': {
+                'dtype': 'float32',
+                'shape': (N_JOINTS * 3,),
+                'names': [f'{j}_{a}' for j in JOINTS for a in 'xyz'],
+            },
+            'observation.human_history': {'dtype': 'float32', 'shape': (HISTORY * N_JOINTS * 3,), 'names': None},
+            'observation.human_history_valid': {'dtype': 'float32', 'shape': (1,), 'names': ['valid']},
+            'observation.human_forecast': {'dtype': 'float32', 'shape': (HORIZONS * N_JOINTS * 3,), 'names': None},
+            'observation.forecast_valid': {'dtype': 'float32', 'shape': (1,), 'names': ['valid']},
+            'observation.forecast_age': {'dtype': 'float32', 'shape': (1,), 'names': ['seconds']},
+            'observation.forecast_provided': {'dtype': 'float32', 'shape': (1,), 'names': ['provided']},
+        }
+    )
     return f
 
 
-EPISODE_METADATA = ('episode_id', 'task_name', 'task_variant', 'expert_mode', 'seed', 'split', 'success', 'failure_reason',
-                    'duration', 'physics_valid', 'forecast_validity_summary', 'expert_version', 'manicast_version',
-                    'controller_version', 'schema_version', 'group', 'forecast_source', 'dataset_version',
-                    'fault_type', 'fault_start', 'fault_end', 'fault_parameters', 'variation')
+EPISODE_METADATA = (
+    'episode_id',
+    'task_name',
+    'task_variant',
+    'expert_mode',
+    'seed',
+    'split',
+    'success',
+    'failure_reason',
+    'duration',
+    'physics_valid',
+    'forecast_validity_summary',
+    'expert_version',
+    'manicast_version',
+    'controller_version',
+    'schema_version',
+    'group',
+    'forecast_source',
+    'dataset_version',
+    'fault_type',
+    'fault_start',
+    'fault_end',
+    'fault_parameters',
+    'variation',
+)

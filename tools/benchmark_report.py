@@ -13,6 +13,7 @@ switch_after_commit separately; anticipation only as a secondary table). --selec
 refuses records lacking agent H's DETECTOR_VERSION / schema (11/QĐ-KT). Formulas: intent_policy/benchmark/metrics.py,
 docs/reports/METRIC_SPEC_2026-11-18.md.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -28,8 +29,10 @@ DEFAULT_PAIRS = (('m1', 'm0'), ('m1', 'm1_noh'))
 
 def run_label(rec, folder):
     if rec.get('model') is not None and rec.get('step') is not None:
-        fc = rec.get('forecast_condition')                # 05/12: masked / delayed runs of the same checkpoint get their own label
-        return f"{rec['model']}_step{rec['step']}_n{rec.get('n_action_steps')}" + ('' if fc in (None, 'true') else f'_{fc}')
+        fc = rec.get('forecast_condition')  # 05/12: masked / delayed runs of the same checkpoint get their own label
+        return f"{rec['model']}_step{rec['step']}_n{rec.get('n_action_steps')}" + (
+            '' if fc in (None, 'true') else f'_{fc}'
+        )
     return folder.name
 
 
@@ -59,14 +62,19 @@ def fmt(e, kind, how):
 
 
 def header(first):
-    cols = [f"{m['name']}{' (' + m['unit'] + ')' if m['unit'] else ''} {'↓' if m['better'] == 'lower' else '↑'}"
-            for m in M.SLIDE10]
+    cols = [
+        f"{m['name']}{' (' + m['unit'] + ')' if m['unit'] else ''} {'↓' if m['better'] == 'lower' else '↑'}"
+        for m in M.SLIDE10
+    ]
     return [f'| {first} | n | n_success | ' + ' | '.join(cols) + ' |', '|' + '---|' * (3 + len(cols))]
 
 
 def row(label, s, how):
-    return (f"| {label} | {s['n_episodes']} | {s['n_success']} | "
-            + ' | '.join(fmt(s[m], M.KIND[m], how) if m in s else 'n/a' for m in M.METRICS) + ' |')
+    return (
+        f"| {label} | {s['n_episodes']} | {s['n_success']} | "
+        + ' | '.join(fmt(s[m], M.KIND[m], how) if m in s else 'n/a' for m in M.METRICS)
+        + ' |'
+    )
 
 
 def level_tables(agg, level, how, title):
@@ -80,28 +88,37 @@ def level_tables(agg, level, how, title):
 
 
 def paired_table(name, p) -> list[str]:
-    lines = [f'### {name}', '',
-             f"n_pairs = {p['n_pairs']} (scenario = task, variant, seed); only A = {p['n_only_a']}, only B = "
-             f"{p['n_only_b']}; CSR on the pairs A = {p['csr_a']}, B = {p['csr_b']}.", '',
-             '| metric | better | mean d = A − B | 95 % CI (paired bootstrap) | n | n/a | tasks | cases |',
-             '|---|---|---|---|---|---|---|---|']
+    lines = [
+        f'### {name}',
+        '',
+        f"n_pairs = {p['n_pairs']} (scenario = task, variant, seed); only A = {p['n_only_a']}, only B = "
+        f"{p['n_only_b']}; CSR on the pairs A = {p['csr_a']}, B = {p['csr_b']}.",
+        '',
+        '| metric | better | mean d = A − B | 95 % CI (paired bootstrap) | n | n/a | tasks | cases |',
+        '|---|---|---|---|---|---|---|---|',
+    ]
     for m in M.SLIDE10:
         e = p[m['name']]
         md = 'n/a' if e['mean_diff'] is None else f"{e['mean_diff']:.3f}"
         ci = 'n/a' if e['ci95'] is None else f"[{e['ci95'][0]:.3f}, {e['ci95'][1]:.3f}]"
-        lines.append(f"| {m['name']} | {m['better']} | {md} | {ci} | {e['n']} | {e['n_na']} | "
-                     f"{e['n_tasks_contributing']} | {e['n_cases_contributing']} |")
+        lines.append(
+            f"| {m['name']} | {m['better']} | {md} | {ci} | {e['n']} | {e['n_na']} | "
+            f"{e['n_tasks_contributing']} | {e['n_cases_contributing']} |"
+        )
     return lines + ['']
 
 
 def safety_table(name, groups) -> list[str]:
     """15/QĐ-KT D21-D24 (secondary, never replaces HCS / CFR): per group of one run."""
     f = lambda e, k='pooled', nd=3: 'n/a' if e.get(k) is None else f'{e[k]:.{nd}f}'
-    lines = [f'### {name}', '',
-             '| group | n | audit n/a | collision | proximity (verified) | distance unverified | clear | viol. duration s '
-             '(mean; n) | viol. ratio (mean; n) | min verified clearance m (min) | max deficit m (max) | contact force N '
-             '(max; contact eps; force missing) | penetration m (max) | worst pair (episodes) | tasks | cases |',
-             '|' + '---|' * 16]
+    lines = [
+        f'### {name}',
+        '',
+        '| group | n | audit n/a | collision | proximity (verified) | distance unverified | clear | viol. duration s '
+        '(mean; n) | viol. ratio (mean; n) | min verified clearance m (min) | max deficit m (max) | contact force N '
+        '(max; contact eps; force missing) | penetration m (max) | worst pair (episodes) | tasks | cases |',
+        '|' + '---|' * 16,
+    ]
     for k, g in groups.items():
         c, fo = g['classes'], g['contact_force_n']
         wp = '; '.join(f'{p} ({n})' for p, n in g['worst_pairs'].items()) or 'none'
@@ -110,7 +127,8 @@ def safety_table(name, groups) -> list[str]:
             f"{c['unverified_distance']} | {c['clear']} | {f(g['violation_duration_s'], nd=2)}; n={g['violation_duration_s']['n']} | "
             f"{f(g['violation_ratio'])}; n={g['violation_ratio']['n']} | {f(g['min_verified_clearance_m'], nd=4)} | "
             f"{f(g['max_clearance_deficit_m'], nd=4)} | {f(fo, nd=1)}; {fo['n_contact_episodes']}; {fo['n_force_missing']} | "
-            f"{f(g['penetration_m'], nd=4)} | {wp} | {g['n_tasks']} | {g['n_cases']} |")
+            f"{f(g['penetration_m'], nd=4)} | {wp} | {g['n_tasks']} | {g['n_cases']} |"
+        )
     return lines + ['']
 
 
@@ -121,6 +139,7 @@ def load_variants(path):
     text = Path(path).read_text()
     try:
         import yaml
+
         return yaml.safe_load(text)
     except ImportError:
         return json.loads(text)
@@ -132,18 +151,35 @@ def main(argv=None):
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--n-boot', type=int, default=2000)
     p.add_argument('--seed', type=int, default=0, help='bootstrap RNG seed')
-    p.add_argument('--official', action='store_true',
-                   help="refuse unless every record carries agent H's DETECTOR_VERSION / schema (11/QĐ-KT)")
-    p.add_argument('--hcs-sensitivity', type=Path, default=None,
-                   help='YAML/JSON of alternative exemption definitions, declared before evaluation (11/QĐ-KT C2)')
-    p.add_argument('--selection', action='store_true',
-                   help='the runs are used to SELECT a checkpoint / execution horizon / threshold: refuse test seeds '
-                        '(12/QĐ-KT E29; configs/hrc/collection.yaml splits.test)')
-    p.add_argument('--paired-validation', action='store_true',
-                   help='12/QĐ-KT E26: require M0, M1-noH, M1 on identical scenarios with identical n_action_steps; '
-                        'paired M1 vs M0, M1 vs M1-noH, M1-noH vs M0 overall and per condition')
-    p.add_argument('--pair', action='append', default=None,
-                   help='A:B run labels (or model names) for paired differences A − B; default m1:m0 and m1:m1_noh')
+    p.add_argument(
+        '--official',
+        action='store_true',
+        help="refuse unless every record carries agent H's DETECTOR_VERSION / schema (11/QĐ-KT)",
+    )
+    p.add_argument(
+        '--hcs-sensitivity',
+        type=Path,
+        default=None,
+        help='YAML/JSON of alternative exemption definitions, declared before evaluation (11/QĐ-KT C2)',
+    )
+    p.add_argument(
+        '--selection',
+        action='store_true',
+        help='the runs are used to SELECT a checkpoint / execution horizon / threshold: refuse test seeds '
+        '(12/QĐ-KT E29; configs/hrc/collection.yaml splits.test)',
+    )
+    p.add_argument(
+        '--paired-validation',
+        action='store_true',
+        help='12/QĐ-KT E26: require M0, M1-noH, M1 on identical scenarios with identical n_action_steps; '
+        'paired M1 vs M0, M1 vs M1-noH, M1-noH vs M0 overall and per condition',
+    )
+    p.add_argument(
+        '--pair',
+        action='append',
+        default=None,
+        help='A:B run labels (or model names) for paired differences A − B; default m1:m0 and m1:m1_noh',
+    )
     a = p.parse_args(argv)
 
     runs = load_runs(a.dirs)
@@ -172,7 +208,9 @@ def main(argv=None):
     agg = {run: M.aggregate(rs, a.n_boot, a.seed) for run, rs in rows.items()}
     safety = {run: M.safety_detail_summary(rs) for run, rs in rows.items()}
     variants = load_variants(a.hcs_sensitivity)
-    if variants and 'variants' in variants:      # events_sensitivity.yaml: declared rule variants (1.0 top level, 1.1 under v2)
+    if (
+        variants and 'variants' in variants
+    ):  # events_sensitivity.yaml: declared rule variants (1.0 top level, 1.1 under v2)
         sens = {}
         for run, rs in rows.items():
             v2 = str(rs[0].get('detector_version') or '').endswith('1.1') and 'v2' in variants
@@ -191,8 +229,11 @@ def main(argv=None):
                 comparisons[f'{x} vs {y}'] = M.paired(rows[x], rows[y], a.n_boot, a.seed)
                 for cond in sorted({M.condition(r) for r in rows[x]}):
                     comparisons[f'{x} vs {y} [{cond}]'] = M.paired(
-                        [r for r in rows[x] if M.condition(r) == cond], [r for r in rows[y] if M.condition(r) == cond],
-                        a.n_boot, a.seed)
+                        [r for r in rows[x] if M.condition(r) == cond],
+                        [r for r in rows[y] if M.condition(r) == cond],
+                        a.n_boot,
+                        a.seed,
+                    )
     for pa, pb in pairs:
         ra = [k for k in rows if k == pa or rows[k][0]['model'] == pa]
         rb = [k for k in rows if k == pb or rows[k][0]['model'] == pb]
@@ -201,36 +242,86 @@ def main(argv=None):
                 if x != y and (pa == x or rows[x][0]['n_action_steps'] == rows[y][0]['n_action_steps']):
                     comparisons[f'{x} vs {y}'] = M.paired(rows[x], rows[y], a.n_boot, a.seed)
 
-    settings = dict(status=status, note=M.HRIBENCH_NOTE, official_check_problems=problems[:50],
-                    decisions='10/QĐ-KT (formulas, slide 10), 11/QĐ-KT (event semantics)',
-                    role_groups=M.ROLE_GROUPS, n_boot=a.n_boot, bootstrap_seed=a.seed,
-                    bootstrap='percentile; scenarios (task, variant, seed) resampled within each task',
-                    hcs_sensitivity_config=None if a.hcs_sensitivity is None else str(a.hcs_sensitivity),
-                    inputs=[str(d) for d in a.dirs], metrics=list(M.SLIDE10))
-    (a.out / 'results_per_task.json').write_text(json.dumps(
-        dict(settings=settings, runs={k: dict(case=g['case'], task=g['task']) for k, g in agg.items()}), indent=1))
-    (a.out / 'results_summary.json').write_text(json.dumps(dict(
-        settings=settings, paired=comparisons, hcs_sensitivity=sens, safety_detail=safety,
-        secondary_anticipation={k: M.anticipation_summary(rs) for k, rs in rows.items()},
-        runs={k: dict(overall=g['overall'], condition=g['condition'], eval_set=g['eval_set'], role_group=g['role_group'],
-                      eval_set_role=g['eval_set_role']) for k, g in agg.items()}), indent=1))
-    md = [f'# Benchmark report (8 metrics, 10/QĐ-KT + 11/QĐ-KT): {status}', '', M.HRIBENCH_NOTE, '',
-          'Groups: I = Instructor, C = Collaborator, W = Cowork (project role; not HRIBench\'s Intruder). '
-          'n/a = not applicable / undefined (never 0). Cells: value [95 % CI] (numerator/denominator or n eligible; '
-          f'n/a; contributing tasks). Bootstrap {a.n_boot} draws, seed {a.seed}, scenarios resampled within tasks.', '']
+    settings = dict(
+        status=status,
+        note=M.HRIBENCH_NOTE,
+        official_check_problems=problems[:50],
+        decisions='10/QĐ-KT (formulas, slide 10), 11/QĐ-KT (event semantics)',
+        role_groups=M.ROLE_GROUPS,
+        n_boot=a.n_boot,
+        bootstrap_seed=a.seed,
+        bootstrap='percentile; scenarios (task, variant, seed) resampled within each task',
+        hcs_sensitivity_config=None if a.hcs_sensitivity is None else str(a.hcs_sensitivity),
+        inputs=[str(d) for d in a.dirs],
+        metrics=list(M.SLIDE10),
+    )
+    (a.out / 'results_per_task.json').write_text(
+        json.dumps(
+            dict(settings=settings, runs={k: dict(case=g['case'], task=g['task']) for k, g in agg.items()}), indent=1
+        )
+    )
+    (a.out / 'results_summary.json').write_text(
+        json.dumps(
+            dict(
+                settings=settings,
+                paired=comparisons,
+                hcs_sensitivity=sens,
+                safety_detail=safety,
+                secondary_anticipation={k: M.anticipation_summary(rs) for k, rs in rows.items()},
+                runs={
+                    k: dict(
+                        overall=g['overall'],
+                        condition=g['condition'],
+                        eval_set=g['eval_set'],
+                        role_group=g['role_group'],
+                        eval_set_role=g['eval_set_role'],
+                    )
+                    for k, g in agg.items()
+                },
+            ),
+            indent=1,
+        )
+    )
+    md = [
+        f'# Benchmark report (8 metrics, 10/QĐ-KT + 11/QĐ-KT): {status}',
+        '',
+        M.HRIBENCH_NOTE,
+        '',
+        'Groups: I = Instructor, C = Collaborator, W = Cowork (project role; not HRIBench\'s Intruder). '
+        'n/a = not applicable / undefined (never 0). Cells: value [95 % CI] (numerator/denominator or n eligible; '
+        f'n/a; contributing tasks). Bootstrap {a.n_boot} draws, seed {a.seed}, scenarios resampled within tasks.',
+        '',
+    ]
     if problems:
         md += ['Official-output check failed (first 5):', *[f'- {x}' for x in problems[:5]], '']
-    md += ['## Main: macro average over tasks', '', '### overall', '', *header('run'),
-           *[row(run, g['overall'], 'macro') for run, g in agg.items()], '',
-           *level_tables(agg, 'condition', 'macro', 'condition'),
-           *level_tables(agg, 'eval_set', 'macro', 'evaluation set'),
-           *level_tables(agg, 'role_group', 'macro', 'role group'),
-           '## Secondary: pooled over episodes', '', '### overall', '', *header('run'),
-           *[row(run, g['overall'], 'pooled') for run, g in agg.items()], '',
-           *level_tables(agg, 'condition', 'pooled', 'condition'),
-           '## Per task', '', *level_tables(agg, 'task', 'pooled', 'task'),
-           '## Per case (task/variant)', '', *level_tables(agg, 'case', 'pooled', 'case'),
-           '## Paired differences', '']
+    md += [
+        '## Main: macro average over tasks',
+        '',
+        '### overall',
+        '',
+        *header('run'),
+        *[row(run, g['overall'], 'macro') for run, g in agg.items()],
+        '',
+        *level_tables(agg, 'condition', 'macro', 'condition'),
+        *level_tables(agg, 'eval_set', 'macro', 'evaluation set'),
+        *level_tables(agg, 'role_group', 'macro', 'role group'),
+        '## Secondary: pooled over episodes',
+        '',
+        '### overall',
+        '',
+        *header('run'),
+        *[row(run, g['overall'], 'pooled') for run, g in agg.items()],
+        '',
+        *level_tables(agg, 'condition', 'pooled', 'condition'),
+        '## Per task',
+        '',
+        *level_tables(agg, 'task', 'pooled', 'task'),
+        '## Per case (task/variant)',
+        '',
+        *level_tables(agg, 'case', 'pooled', 'case'),
+        '## Paired differences',
+        '',
+    ]
     for name, c in comparisons.items():
         md += paired_table(name, c)
     if not comparisons:
@@ -242,24 +333,34 @@ def main(argv=None):
         for run, d in ant.items():
             for k, e in d.items():
                 f = lambda v: 'n/a' if v is None else f'{v:.3f}'
-                md.append(f"| {run} | {k} | {f(e['macro'])} | {f(e['pooled'])} | {e['n_eligible']} | {e['n_na']} | "
-                          f"{e['n_tasks_contributing']} | {e['n_cases_contributing']} |")
+                md.append(
+                    f"| {run} | {k} | {f(e['macro'])} | {f(e['pooled'])} | {e['n_eligible']} | {e['n_na']} | "
+                    f"{e['n_tasks_contributing']} | {e['n_cases_contributing']} |"
+                )
     else:
         md.append('n/a: the detector records carry no anticipation indicators.')
     md.append('')
-    md += ['## Secondary (not slide-10 metrics): safety detail (15/QĐ-KT D21-D24)', '',
-           'Reads the same detector audit as HCS; never replaces HCS / CFR. Classes: collision = real contact; proximity = '
-           'verified non-exempt d < S_p without contact; distance unverified = only a lower bound (not evidence); clear. '
-           'Duration / ratio = verified non-exempt violating ticks (x dt / over all ticks). S_p is the static SSM part '
-           '(ISO/TS 15066), no force / pressure model: clearance violations have no force. n = episodes where the field '
-           'exists; n/a = the rest.', '']
+    md += [
+        '## Secondary (not slide-10 metrics): safety detail (15/QĐ-KT D21-D24)',
+        '',
+        'Reads the same detector audit as HCS; never replaces HCS / CFR. Classes: collision = real contact; proximity = '
+        'verified non-exempt d < S_p without contact; distance unverified = only a lower bound (not evidence); clear. '
+        'Duration / ratio = verified non-exempt violating ticks (x dt / over all ticks). S_p is the static SSM part '
+        '(ISO/TS 15066), no force / pressure model: clearance violations have no force. n = episodes where the field '
+        'exists; n/a = the rest.',
+        '',
+    ]
     for run, sd in safety.items():
         md += safety_table(f'{run}: overall', {'all': sd['overall']})
         md += safety_table(f'{run}: per task', sd['task'])
         md += safety_table(f'{run}: per case (task/variant)', sd['case'])
     if sens:
-        md += ['## HCS sensitivity (alternative exemption definitions, declared before evaluation)', '',
-               '| run | variant | HCS pooled (num/den) | HCS macro |', '|---|---|---|---|']
+        md += [
+            '## HCS sensitivity (alternative exemption definitions, declared before evaluation)',
+            '',
+            '| run | variant | HCS pooled (num/den) | HCS macro |',
+            '|---|---|---|---|',
+        ]
         for run, sv in sens.items():
             for name, e in sv.items():
                 pv = 'n/a' if e['pooled'] is None else f"{e['pooled']:.3f}"

@@ -12,14 +12,22 @@ Every token adds its group's type embedding. Group dropout (training) and `keep`
 group's tokens by learned null tokens (one per token) + the type embedding. Soft and one-hot distributions are
 encoded identically (a distribution times E_target), so hard labels are a special case.
 """
+
 import math
 
 import torch
 import torch.nn as nn
 
 GROUPS = ('semantic', 'spatial', 'memory', 'time', 'motion')
-TOKENS = ('who', 'target', 'c_target', 'occ', 'time')           # + M xi tokens
-GROUP_OF = {'who': 'semantic', 'target': 'spatial', 'c_target': 'memory', 'occ': 'spatial', 'time': 'time', 'xi': 'motion'}
+TOKENS = ('who', 'target', 'c_target', 'occ', 'time')  # + M xi tokens
+GROUP_OF = {
+    'who': 'semantic',
+    'target': 'spatial',
+    'c_target': 'memory',
+    'occ': 'spatial',
+    'time': 'time',
+    'xi': 'motion',
+}
 
 
 class IntentEncoder(nn.Module):
@@ -54,9 +62,11 @@ class IntentEncoder(nn.Module):
     def _time_feat(self, tte, tte_std, phase, conf):
         x = tte.clamp(0, self.tte_max) / self.tte_max
         k = torch.arange(self.n_fourier, device=x.device, dtype=x.dtype)
-        ang = (2.0 ** k) * math.pi * x
-        return torch.cat([x, torch.log1p(tte.clamp(0, self.tte_max)), ang.sin(), ang.cos(), tte_std / self.tte_max,
-                          phase, conf], dim=-1)
+        ang = (2.0**k) * math.pi * x
+        return torch.cat(
+            [x, torch.log1p(tte.clamp(0, self.tte_max)), ang.sin(), ang.cos(), tte_std / self.tte_max, phase, conf],
+            dim=-1,
+        )
 
     def sample_keep(self, B, device, p_drop_group, p_drop_all):
         keep = {g: torch.rand(B, device=device) >= p_drop_group for g in GROUPS}
@@ -67,11 +77,15 @@ class IntentEncoder(nn.Module):
         """intent: p_who, c_who (B, W), p_target, c_target (B, K), occupancy (B, 7), tte, tte_std (B, 1), phase (B, P),
         confidence (B, 2), xi (B, M, J, D) normalised. keep: group -> BoolTensor (B,) (None: all kept)."""
         B = intent['p_target'].shape[0]
-        toks = {'who': self.who_proj(torch.cat([intent['p_who'], intent['c_who']], -1)),
-                'target': intent['p_target'] @ self.E_target,
-                'c_target': intent['c_target'] @ self.E_target + self.committed,
-                'occ': self.occ_proj(intent['occupancy']),
-                'time': self.time_mlp(self._time_feat(intent['tte'], intent['tte_std'], intent['phase'], intent['confidence']))}
+        toks = {
+            'who': self.who_proj(torch.cat([intent['p_who'], intent['c_who']], -1)),
+            'target': intent['p_target'] @ self.E_target,
+            'c_target': intent['c_target'] @ self.E_target + self.committed,
+            'occ': self.occ_proj(intent['occupancy']),
+            'time': self.time_mlp(
+                self._time_feat(intent['tte'], intent['tte_std'], intent['phase'], intent['confidence'])
+            ),
+        }
         out = []
         for name in TOKENS:
             g = GROUP_OF[name]
@@ -95,6 +109,6 @@ class IntentFiLM(nn.Module):
         nn.init.zeros_(self.to_gb.weight)
         nn.init.zeros_(self.to_gb.bias)
 
-    def forward(self, feat, intent_tok):          # feat (B, C, H, W)
+    def forward(self, feat, intent_tok):  # feat (B, C, H, W)
         g, b = self.to_gb(intent_tok.mean(1)).chunk(2, dim=-1)
         return feat * (1 + g[..., None, None]) + b[..., None, None]

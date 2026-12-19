@@ -1,4 +1,5 @@
 """Publish complete checkpoints and stage immutable, verifiable backups."""
+
 import hashlib
 import json
 import shutil
@@ -39,15 +40,17 @@ def publish_checkpoint(destination, writer):
 def verify_checkpoint(path):
     path = Path(path)
     files = json.loads((path / 'COMPLETE.json').read_text())
-    if not files or any(not (path / name).is_file() or sha256(path / name) != digest
-                        for name, digest in files.items()):
+    if not files or any(not (path / name).is_file() or sha256(path / name) != digest for name, digest in files.items()):
         raise ValueError(f'incomplete or corrupt checkpoint: {path}')
     return files
 
 
 def latest_checkpoint(root):
-    candidates = [p for p in Path(root).iterdir() if p.name.isdigit()
-                  and (p / 'COMPLETE.json').exists() and (p / 'training_state.pt').exists()]
+    candidates = [
+        p
+        for p in Path(root).iterdir()
+        if p.name.isdigit() and (p / 'COMPLETE.json').exists() and (p / 'training_state.pt').exists()
+    ]
     return max(candidates, key=lambda p: int(p.name)) if candidates else None
 
 

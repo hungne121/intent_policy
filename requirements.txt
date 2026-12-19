@@ -8,6 +8,6 @@ PyOpenGL==3.1.10
 Pillow>=10
 # Policy / learning: LeRobot is used from the local checkout ../lerobot (pip install -e ../lerobot),
 # version 0.6.2 at commit 64b23178; it brings torch/torchvision/datasets.
-lerobot==0.6.2
+# lerobot: install from git at commit 64b23178 (see README)
 # Tests
 pytest>=8

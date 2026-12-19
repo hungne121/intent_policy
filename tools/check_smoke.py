@@ -3,6 +3,7 @@
 forecast encoder == 0) and that the run finished. Not a research round: it only tells whether the full run may start.
     ./run.sh -m tools.check_smoke --run <train output dir> [--out report.json]      exit 1 = failed
 """
+
 import argparse
 import json
 import math
@@ -15,7 +16,7 @@ def rows(p: Path) -> list[dict]:
 
 def check(run: Path) -> dict:
     tr, dg, va = rows(run / 'train_log.jsonl'), rows(run / 'diag_log.jsonl'), rows(run / 'val_log.jsonl')
-    log = (run.parent.parent / f'smoke_{run.name}.log')
+    log = run.parent.parent / f'smoke_{run.name}.log'
     done = log.exists() and 'TRAIN_FINISHED' in log.read_text()
     meta = json.loads((run / 'run_meta.json').read_text()) if (run / 'run_meta.json').exists() else {}
     fin = lambda v: v is not None and isinstance(v, (int, float)) and math.isfinite(v)
@@ -29,7 +30,8 @@ def check(run: Path) -> dict:
         'diagnostics logged': len(dg) > 0 and all(all(fin(v) for v in r.values()) for r in dg),
         'z_H variance > 0 in every diagnostic': bool(dg) and all(r['zh_var'] > 0 for r in dg),
         'dead-unit ratio == 0 in every diagnostic': bool(dg) and all(r['dead_unit_ratio'] == 0 for r in dg),
-        'decision mask active (share > 0)': (meta.get('decision_window_share') or {}).get('train', {}).get('all', 0) > 0,
+        'decision mask active (share > 0)': (meta.get('decision_window_share') or {}).get('train', {}).get('all', 0)
+        > 0,
     }
     return dict(checks=c, ok=all(c.values()), last_diag=dg[-1] if dg else None, last_train=tr[-1] if tr else None)
 

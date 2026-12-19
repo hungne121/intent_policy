@@ -19,6 +19,7 @@ Variants (`--variant`), m_t in [0, 1] and w_t = 1 + alpha_t m_t unless stated:
 variant with `--alpha` (same budget, only the frames differ).
 Unpaired episodes (no observed twin) get m_t = 0 for mstar / combined (reported).
 """
+
 import argparse
 import glob
 import json
@@ -30,8 +31,13 @@ import yaml
 
 
 def read_split(root: Path):
-    df = pd.concat([pd.read_parquet(f, columns=['index', 'episode_index', 'timestamp', 'action'])
-                    for f in sorted(glob.glob(str(root / 'data/*/*.parquet')))], ignore_index=True)
+    df = pd.concat(
+        [
+            pd.read_parquet(f, columns=['index', 'episode_index', 'timestamp', 'action'])
+            for f in sorted(glob.glob(str(root / 'data/*/*.parquet')))
+        ],
+        ignore_index=True,
+    )
     df = df.sort_values('index').reset_index(drop=True)
     meta = {m['episode_index']: m for m in map(json.loads, open(root / 'meta/hrc_episodes.jsonl'))}
     return df, np.stack(df['action'].to_numpy()).astype(np.float32), meta
@@ -39,6 +45,7 @@ def read_split(root: Path):
 
 def window_mask(df, meta, windows):
     from intent_policy.policies.decision_windows import decision_mask
+
     m, share = decision_mask(df['episode_index'].to_numpy(), df['timestamp'].to_numpy(), meta, windows)
     return m.astype(np.float32), share
 
@@ -57,7 +64,7 @@ def ape(df, act, meta, hist):
     for k, r in per_episode(df):
         if len(r) <= hist:
             continue
-        win = np.lib.stride_tricks.sliding_window_view(act[r], hist, axis=0)[:-1]      # (n-hist, D, hist): a_{t-hist..t-1}
+        win = np.lib.stride_tricks.sliding_window_view(act[r], hist, axis=0)[:-1]  # (n-hist, D, hist): a_{t-hist..t-1}
         X = np.concatenate([win.reshape(len(win), -1), np.ones((len(win), 1), np.float32)], 1)
         parts.setdefault(meta[int(k)]['task_name'], []).append((X, act[r[hist:]], r[hist:]))
     for tk, ps in parts.items():
@@ -88,7 +95,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--train-set', type=Path, required=True)
     p.add_argument('--policy-config', type=Path, default=Path('configs/policy/ia_act_dl.yaml'))
-    p.add_argument('--variant', required=True, choices=['windows', 'chunk', 'share', 'ape_step', 'ape_softmax', 'mstar', 'combined', 'tent'])
+    p.add_argument(
+        '--variant',
+        required=True,
+        choices=['windows', 'chunk', 'share', 'ape_step', 'ape_softmax', 'mstar', 'combined', 'tent'],
+    )
     p.add_argument('--alpha', type=float, default=2.0)
     p.add_argument('--share', type=float, default=0.35)
     p.add_argument('--hist', type=int, default=5)
@@ -105,7 +116,8 @@ def main():
     df, act, meta = read_split(root)
     # 30/11 smoke: raw actions (joint rad + gripper), not the policy normalisation: one joint has std 0.0016 rad, so a
     # 0.01 rad difference became ~6 normalised units and dominated d_t and APE (eps of m* was 11-14 instead of ~0).
-    y = yaml.safe_load(open(a.policy_config)); windows = y.get('policy', y)['decision_loss']['event_windows']
+    y = yaml.safe_load(open(a.policy_config))
+    windows = y.get('policy', y)['decision_loss']['event_windows']
     task = np.array([meta[int(k)]['task_name'] for k in df['episode_index']])
     rep = dict(variant=a.variant, args={k: str(v) for k, v in vars(a).items()}, frames=len(df))
     win, rep['window_share'] = window_mask(df, meta, windows)
@@ -116,10 +128,12 @@ def main():
         m = np.zeros(len(df), np.float32)
         for _, r in per_episode(df):
             c = np.concatenate([[0], np.cumsum(win[r])])
-            j = np.arange(len(r)); hi = np.minimum(j + a.chunk, len(r))
+            j = np.arange(len(r))
+            hi = np.minimum(j + a.chunk, len(r))
             m[r] = (c[hi] - c[j]) / (hi - j)
     elif a.variant == 'tent':
         from intent_policy.policies.decision_windows import episode_windows
+
         m = np.zeros(len(df), np.float32)
         t_all = df['timestamp'].to_numpy()
         for k, r in per_episode(df):
@@ -129,7 +143,9 @@ def main():
                 left = np.where(t <= pk, (t - lo) / max(pk - lo, 1e-6), (hi - t) / max(hi - pk, 1e-6))
                 left = np.where((t >= lo - 1e-6) & (t <= hi + 1e-6), np.clip(left, 0, 1), 0)
                 if pk - lo < 1e-6:
-                    left = np.where((t >= lo - 1e-6) & (t <= hi + 1e-6), np.clip((hi - t) / max(hi - lo, 1e-6), 0, 1), 0)
+                    left = np.where(
+                        (t >= lo - 1e-6) & (t <= hi + 1e-6), np.clip((hi - t) / max(hi - lo, 1e-6), 0, 1), 0
+                    )
                 m[r] = np.maximum(m[r], left)
     elif a.variant == 'share':
         m = win
@@ -137,27 +153,35 @@ def main():
         for tk in np.unique(task):
             pk = float(win[task == tk].mean())
             al = a.share * (1 - pk) / ((1 - a.share) * pk) - 1 if pk > 0 else 0.0
-            alpha[task == tk] = max(al, 0.0); rep['alpha_task'][str(tk)] = round(max(al, 0.0), 3)
+            alpha[task == tk] = max(al, 0.0)
+            rep['alpha_task'][str(tk)] = round(max(al, 0.0), 3)
     elif a.variant in ('ape_step', 'ape_softmax'):
         e, _ = ape(df, act, meta, a.hist)
-        w = np.ones(len(df), np.float32); logits = None if a.variant == 'ape_step' else np.zeros(len(df), np.float32)
+        w = np.ones(len(df), np.float32)
+        logits = None if a.variant == 'ape_step' else np.zeros(len(df), np.float32)
         for tk in np.unique(task):
             s = task == tk
             if a.variant == 'ape_step':
                 w[s] = np.where(e[s] >= np.quantile(e[s], 1 - a.top), a.W, 1.0)
-            else:     # Wen's softmax is taken per minibatch: w_i = B softmax(APE_i / tau) over the batch (train_policy.py,
-                      # `logits` in the weight file). tau per task: simulated batches of the task, chosen so the top `--top`
-                      # APE frames carry on average the loss share of ape_step (same budget, only the profile differs)
+            else:  # Wen's softmax is taken per minibatch: w_i = B softmax(APE_i / tau) over the batch (train_policy.py,
+                # `logits` in the weight file). tau per task: simulated batches of the task, chosen so the top `--top`
+                # APE frames carry on average the loss share of ape_step (same budget, only the profile differs)
                 target = a.W * a.top / (a.W * a.top + 1 - a.top)
-                es = e[s]; top_m = es >= np.quantile(es, 1 - a.top)
-                rng = np.random.default_rng(0); bi = rng.integers(0, len(es), (2000, int(a.batch)))
+                es = e[s]
+                top_m = es >= np.quantile(es, 1 - a.top)
+                rng = np.random.default_rng(0)
+                bi = rng.integers(0, len(es), (2000, int(a.batch)))
                 eb, tb = es[bi], top_m[bi]
+
                 def share(t):
-                    z = np.exp((eb - eb.max(1, keepdims=True)) / t); z = z / z.sum(1, keepdims=True)
+                    z = np.exp((eb - eb.max(1, keepdims=True)) / t)
+                    z = z / z.sum(1, keepdims=True)
                     return float((z * tb).sum(1).mean())
+
                 lo, hi = 1e-4 * es.std(), 1e3 * es.std()
                 for _ in range(60):
-                    mid = np.sqrt(lo * hi); lo, hi = (mid, hi) if share(mid) > target else (lo, mid)
+                    mid = np.sqrt(lo * hi)
+                    lo, hi = (mid, hi) if share(mid) > target else (lo, mid)
                 logits[s] = es / hi
                 rep.setdefault('tau_task', {})[str(tk)] = float(hi)
         m, alpha = w - 1.0, np.ones(len(df), np.float32)
@@ -175,7 +199,7 @@ def main():
                 continue
             eps = float(np.quantile(d[s & (t < a.quiet)], 0.99)) if (s & (t < a.quiet)).any() else 0.0
             rep['eps_task'][str(tk)] = round(eps, 4)
-            if a.variant == 'mstar':   # 30/11 smoke: sims are deterministic (eps = 0) and the paths never re-merge, so
+            if a.variant == 'mstar':  # 30/11 smoke: sims are deterministic (eps = 0) and the paths never re-merge, so
                 # 1[d > eps] marks most frames after the first divergence; instead take as many frames as the box windows
                 # (share p of the task) with the largest d_t: same budget as `windows`, only the choice of frames differs
                 k = int(round(float(win[task == tk].mean()) * (task == tk).sum()))
@@ -191,16 +215,21 @@ def main():
         rep['alpha_task'] = {}
         for tk in np.unique(task):
             s_ = task == tk
-            pw = float(win[s_].mean()); sw = (1 + a.alpha) * pw / ((1 + a.alpha) * pw + 1 - pw)
+            pw = float(win[s_].mean())
+            sw = (1 + a.alpha) * pw / ((1 + a.alpha) * pw + 1 - pw)
             pk = float((m[s_] > 0).mean())
             al = sw * (1 - pk) / ((1 - sw) * pk) - 1 if pk > 0 else 0.0
-            alpha[s_] = max(al, 0.0); rep['alpha_task'][str(tk)] = round(max(al, 0.0), 3)
+            alpha[s_] = max(al, 0.0)
+            rep['alpha_task'][str(tk)] = round(max(al, 0.0), 3)
     w = 1.0 + alpha * m
     rep['loss_share_task'] = {}
-    for tk in np.unique(task):           # share of the loss weight on the frames that get extra weight (w > 1)
+    for tk in np.unique(task):  # share of the loss weight on the frames that get extra weight (w > 1)
         s = task == tk
-        rep['loss_share_task'][str(tk)] = dict(p=round(float((w[s] > 1 + 1e-6).mean()), 4),
-                                              s=round(float(w[s][w[s] > 1 + 1e-6].sum() / w[s].sum()), 4), w_max=round(float(w[s].max()), 3))
+        rep['loss_share_task'][str(tk)] = dict(
+            p=round(float((w[s] > 1 + 1e-6).mean()), 4),
+            s=round(float(w[s][w[s] > 1 + 1e-6].sum() / w[s].sum()), 4),
+            w_max=round(float(w[s].max()), 3),
+        )
     a.out.parent.mkdir(parents=True, exist_ok=True)
     extra = {'logits': logits} if a.variant == 'ape_softmax' else {}
     np.savez(a.out, index=df['index'].to_numpy(), w=w.astype(np.float32), **extra)

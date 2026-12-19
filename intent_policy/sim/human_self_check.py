@@ -10,20 +10,21 @@ nearest hull edge.
 
 The mannequin is kinematic (mocap), so one check per control tick sees every pose.
 """
+
 import numpy as np
 from scipy.spatial import ConvexHull
 
 ARM = ('l_forearm', 'l_hand', 'r_forearm', 'r_hand')
 BODY = ('torso', 'pelvis', 'head')
-SLAB_M = 0.01          # slab thickness along the segment's long axis
-WINDOW_M = 0.01        # vertices within this of the slab centre build the slab's hull (meshes are irregular)
-ARM_STRIDE = 3         # every third arm vertex (a forearm has 1166, a hand 2299; spacing stays a few mm)
+SLAB_M = 0.01  # slab thickness along the segment's long axis
+WINDOW_M = 0.01  # vertices within this of the slab centre build the slab's hull (meshes are irregular)
+ARM_STRIDE = 3  # every third arm vertex (a forearm has 1166, a hand 2299; spacing stays a few mm)
 
 
 def _mesh_vertices(model, g):
     mid = int(model.geom_dataid[g])
     a, n = int(model.mesh_vertadr[mid]), int(model.mesh_vertnum[mid])
-    return np.asarray(model.mesh_vert[a:a + n], float)
+    return np.asarray(model.mesh_vert[a : a + n], float)
 
 
 class BodySlabs:
@@ -35,14 +36,14 @@ class BodySlabs:
         h = vert[:, self.axis]
         self.h0 = float(h.min())
         self.n = int(np.ceil((h.max() - self.h0) / SLAB_M)) + 1
-        self.eq = [None] * self.n            # per slab: hull edge equations [nx, ny, c], inside when n.q + c <= 0
+        self.eq = [None] * self.n  # per slab: hull edge equations [nx, ny, c], inside when n.q + c <= 0
         for k in range(self.n):
             c = self.h0 + (k + 0.5) * SLAB_M
             q = vert[np.abs(h - c) <= WINDOW_M][:, self.plane]
             if len(q) >= 4:
                 try:
                     self.eq[k] = ConvexHull(q).equations
-                except Exception:                 # degenerate slab (collinear points at a tip)
+                except Exception:  # degenerate slab (collinear points at a tip)
                     self.eq[k] = None
 
     def depth(self, p):
@@ -61,9 +62,9 @@ class BodySlabs:
                 continue
             idx = np.flatnonzero(k == s)
             e = self.eq[s]
-            vals = p[idx][:, self.plane] @ e[:, :2].T + e[:, 2]          # <= 0 on every edge when inside
+            vals = p[idx][:, self.plane] @ e[:, :2].T + e[:, 2]  # <= 0 on every edge when inside
             inside = (vals <= 0.0).all(axis=1)
-            nd = e[:, :2] @ dq                                             # edges the direction runs into
+            nd = e[:, :2] @ dq  # edges the direction runs into
             t = np.where(nd > 1e-9, -vals / np.where(nd > 1e-9, nd, 1.0), np.inf).min(axis=1)
             out[idx[inside]] = t[inside]
         return out
@@ -94,8 +95,9 @@ class HumanSelfCheck:
             if model.geom_type[g] == 7 and n.startswith('human_seg_') and n[10:] in BODY:
                 self.body_geom[n[10:]] = g
         self.slabs = {s: BodySlabs(_mesh_vertices(model, g)) for s, g in self.body_geom.items()}
-        self.arm_geoms = {s: [g for g in range(model.ngeom) if model.geom_type[g] == 7 and name(g) == f'human_seg_{s}']
-                          for s in ARM}
+        self.arm_geoms = {
+            s: [g for g in range(model.ngeom) if model.geom_type[g] == 7 and name(g) == f'human_seg_{s}'] for s in ARM
+        }
         self._vert = {}
 
     def _arm_points(self, data, s):

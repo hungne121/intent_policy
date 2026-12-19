@@ -4,7 +4,9 @@ Every intent source writes these fields per frame (dataset columns `intent_<src>
 the policy reads them as `intent.<field>` and never knows the source. `validate_intent` is called when a dataset is
 written and in the tests.
 """
+
 from __future__ import annotations
+
 import numpy as np
 
 SOURCES = {'hindsight': 'hs', 'perfect': 'pp', 'predicted': 'pr'}
@@ -14,8 +16,18 @@ DIST_TOL = 1e-4
 def field_shapes(schema: dict) -> dict[str, tuple]:
     K, W, P = len(schema['targets']), len(schema['who']), len(schema['phases'])
     M, J, D = schema['n_waypoints'], len(schema['keypoints']), schema['keypoint_dim']
-    return {'p_who': (W,), 'p_target': (K,), 'c_who': (W,), 'c_target': (K,), 'occupancy': (7,), 'tte': (1,),
-            'tte_std': (1,), 'phase': (P,), 'xi': (M, J, D), 'confidence': (2,)}
+    return {
+        'p_who': (W,),
+        'p_target': (K,),
+        'c_who': (W,),
+        'c_target': (K,),
+        'occupancy': (7,),
+        'tte': (1,),
+        'tte_std': (1,),
+        'phase': (P,),
+        'xi': (M, J, D),
+        'confidence': (2,),
+    }
 
 
 DISTRIBUTIONS = ('p_who', 'p_target', 'c_who', 'c_target', 'phase')
@@ -24,7 +36,10 @@ FIELDS = ('p_who', 'p_target', 'c_who', 'c_target', 'occupancy', 'tte', 'tte_std
 
 def dataset_features(schema: dict, prefix: str) -> dict:
     """LeRobot feature specs of one source's columns `<prefix>.<field>`."""
-    return {f'{prefix}.{k}': {'dtype': 'float32', 'shape': shape, 'names': None} for k, shape in field_shapes(schema).items()}
+    return {
+        f'{prefix}.{k}': {'dtype': 'float32', 'shape': shape, 'names': None}
+        for k, shape in field_shapes(schema).items()
+    }
 
 
 def confidence(p_target: np.ndarray, p_who: np.ndarray) -> np.ndarray:
@@ -51,7 +66,9 @@ def validate_intent(d: dict, schema: dict, batched: bool = False) -> None:
         v = np.asarray(d[k])
         got = v.shape[1:] if batched else v.shape
         if tuple(got) != tuple(shape):
-            raise ValueError(f'{k}: shape {v.shape}, expected {"(N, " if batched else "("}{", ".join(map(str, shape))})')
+            raise ValueError(
+                f'{k}: shape {v.shape}, expected {"(N, " if batched else "("}{", ".join(map(str, shape))})'
+            )
         if v.dtype != np.float32:
             raise ValueError(f'{k}: dtype {v.dtype}, expected float32')
         if not np.isfinite(v).all():
@@ -79,8 +96,22 @@ def validate_intent(d: dict, schema: dict, batched: bool = False) -> None:
 #   point_dir (6: unit pointing direction index base -> tip, then its origin = the index tip)  occupancy (7)
 #   min_dist (1: hand keypoints - robot TCP [m])  tte, tte_std (1 each, [0, tte_max_s])  xi (M, J, 3: constant-velocity
 #   forecast)  hand_hist (H, J, 3: keypoints of the last H frames minus the current ones)  human_present (1: 0 / 1)
-FIELDS_V32 = ('p_who', 'p_target', 'c_who', 'c_target', 'phase', 'p_gesture', 'point_dir', 'occupancy', 'min_dist',
-              'tte', 'tte_std', 'xi', 'hand_hist', 'human_present')
+FIELDS_V32 = (
+    'p_who',
+    'p_target',
+    'c_who',
+    'c_target',
+    'phase',
+    'p_gesture',
+    'point_dir',
+    'occupancy',
+    'min_dist',
+    'tte',
+    'tte_std',
+    'xi',
+    'hand_hist',
+    'human_present',
+)
 DISTRIBUTIONS_V32 = ('p_who', 'p_target', 'c_who', 'c_target', 'phase', 'p_gesture')
 HAND_HIST = 10
 
@@ -89,13 +120,29 @@ def field_shapes_v32(schema: dict) -> dict[str, tuple]:
     K, W, P = len(schema['targets']), len(schema['who']), len(schema['phases'])
     G = len(schema['gestures']) + 1
     M, J, D = schema['n_waypoints'], len(schema['keypoints']), schema['keypoint_dim']
-    return {'p_who': (W,), 'p_target': (K,), 'c_who': (W,), 'c_target': (K,), 'phase': (P,), 'p_gesture': (G,),
-            'point_dir': (6,), 'occupancy': (7,), 'min_dist': (1,), 'tte': (1,), 'tte_std': (1,), 'xi': (M, J, D),
-            'hand_hist': (HAND_HIST, J, D), 'human_present': (1,)}
+    return {
+        'p_who': (W,),
+        'p_target': (K,),
+        'c_who': (W,),
+        'c_target': (K,),
+        'phase': (P,),
+        'p_gesture': (G,),
+        'point_dir': (6,),
+        'occupancy': (7,),
+        'min_dist': (1,),
+        'tte': (1,),
+        'tte_std': (1,),
+        'xi': (M, J, D),
+        'hand_hist': (HAND_HIST, J, D),
+        'human_present': (1,),
+    }
 
 
 def dataset_features_v32(schema: dict, prefix: str) -> dict:
-    return {f'{prefix}.{k}': {'dtype': 'float32', 'shape': shape, 'names': None} for k, shape in field_shapes_v32(schema).items()}
+    return {
+        f'{prefix}.{k}': {'dtype': 'float32', 'shape': shape, 'names': None}
+        for k, shape in field_shapes_v32(schema).items()
+    }
 
 
 def validate_intent_v32(d: dict, schema: dict, batched: bool = False) -> None:
@@ -108,7 +155,9 @@ def validate_intent_v32(d: dict, schema: dict, batched: bool = False) -> None:
         v = np.asarray(d[k])
         got = v.shape[1:] if batched else v.shape
         if tuple(got) != tuple(shape):
-            raise ValueError(f'{k}: shape {v.shape}, expected {"(N, " if batched else "("}{", ".join(map(str, shape))})')
+            raise ValueError(
+                f'{k}: shape {v.shape}, expected {"(N, " if batched else "("}{", ".join(map(str, shape))})'
+            )
         if v.dtype != np.float32:
             raise ValueError(f'{k}: dtype {v.dtype}, expected float32')
         if not np.isfinite(v).all():

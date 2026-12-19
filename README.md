@@ -1,64 +1,107 @@
-# IA-ACT: chính sách cộng tác người–robot có nhận thức ý định (UR3e, MuJoCo)
+# IA-ACT: intent-aware ACT for human–robot collaboration (UR3e, MuJoCo)
 
-Đồ án tốt nghiệp. Robot UR3e cộng tác với người trên bàn. Chính sách ACT (LeRobot) nhận thêm dự báo chuyển động người (ManiCast) để hành động **đón trước**. Hai cơ chế huấn luyện giúp chính sách dùng dự báo đúng cách:
+A UR3e robot works with a simulated person on a tabletop. An ACT policy ([LeRobot](https://github.com/huggingface/lerobot))
+receives a forecast of the person's upper-body motion ([ManiCast](https://github.com/portal-cornell/manicast)) as extra
+input, so it can act **ahead of** the person instead of only reacting. Two training mechanisms make the policy use the
+forecast in the right way:
 
-- **DG** (che dự báo theo cửa sổ quyết định): ngoài các cửa sổ quyết định, dự báo bị che ngẫu nhiên, nên chính sách vẫn làm được khi mất dự báo.
-- **AM** (lấy mẫu ưu tiên khung chuyển động): giảm trọng số các khung đứng yên, để chính sách học nhiều hơn từ đoạn có chuyển động.
+- **DG, decision-gated forecast dropout**: outside the decision windows the forecast is randomly masked, so the policy
+  still works when the forecast is missing.
+- **AM, active-motion sampling**: idle frames are down-weighted, so the policy learns more from the segments where
+  something moves.
 
-Bộ đánh giá gồm 9 nhiệm vụ, chia 3 dạng tương tác: chỉ dẫn (I1–I3), cộng tác (C1–C3), cùng làm việc (W1–W3).
+The benchmark has 9 tasks in 3 interaction roles: instructor (I1–I3), collaborator (C1–C3) and co-worker (W1–W3).
 
-## Chạy demo
+Vietnamese documentation: [docs/README_vi.md](docs/README_vi.md), test and demo guide
+[docs/HUONG_DAN_KIEM_TRA.md](docs/HUONG_DAN_KIEM_TRA.md).
+
+## Setup
+
+Requirements: Linux, Python 3.12, an EGL-capable GPU driver for off-screen rendering.
 
 ```bash
-cd /home/hungdao/ur_ws/src/intent_policy
-bash scripts/demo_9task.sh           # 9 nhiệm vụ lần lượt, tự chạy
-bash scripts/demo_9task.sh C2        # một nhiệm vụ, bấm SPACE để bắt đầu, Q để thoát
+git clone https://github.com/hungne121/intent_policy.git
+cd intent_policy
+pip install -e ".[dev]"
+# LeRobot at the exact commit used for all runs
+pip install --no-deps "lerobot @ git+https://github.com/huggingface/lerobot.git@64b23178d5348609c266250d3e1f511eba4c33ff"
+# ManiCast code + checkpoints (branch `release`) in third_party/
+git clone -b release https://github.com/portal-cornell/manicast.git third_party/manicast
 ```
 
-Mô hình demo: IA-ACT R3A. Danh sách mô hình nằm ở `configs/demo_models.yaml`: `ours` = IA-ACT, `a_act`, `r_act`. Seed đã kiểm và cách xử lý khi gặp sự cố: [docs/HUONG_DAN_KIEM_TRA.md](docs/HUONG_DAN_KIEM_TRA.md).
+The full package list of the reference environment is in `workstation/env/ur_bullet312.txt`.
 
-## Bản đồ code (theo luồng: môi trường → dự báo → chính sách → huấn luyện → đánh giá)
+`./run.sh` is the entry point for every command. It sets `PYTHONPATH` (repo root and an optional local `.deps/`),
+`MUJOCO_GL=egl` and the cache folder, then runs Python from `$INTENT_PYTHON`, the conda env `ur_bullet312` if it
+exists, or `python3`.
 
-| Phần | File | Nội dung |
+Datasets, checkpoints and results live in `outputs/` and are not part of the repository. The demo expects the
+checkpoints listed in `configs/demo_models.yaml` under `outputs/official/models/`.
+
+## Usage
+
+```bash
+bash scripts/demo_9task.sh          # run the 9 tasks one after another
+bash scripts/demo_9task.sh C2       # one task: SPACE to start, Q to quit
+
+./run.sh -m tools.collect ...                       # collect expert demonstrations
+./run.sh -m tools.build_train_set ...               # build the LeRobot training set
+./run.sh -m tools.train_policy --policy-config configs/policy/ablation_scratch_1213/full.yaml \
+    --train-config configs/policy/train_m0m1.yaml ...
+./run.sh -m tools.eval_policy --checkpoint outputs/official/models/IA-ACT_R3A --tasks I2 \
+    --seeds 300860 300861 --out outputs/tmp_eval
+./run.sh -m tools.std_report                        # rebuild the result tables
+```
+
+The collection, build, training and evaluation tools print their options with `--help`. Scripts for rented GPU machines (RunPod) are in `workstation/rent/`.
+
+## Code map
+
+Order of the pipeline: environment → forecast → policy → training → evaluation.
+
+| Part | File | Content |
 |---|---|---|
-| Môi trường | `intent_policy/envs/hrc_env.py` | `HRCEnv` (gym): quan sát 3 ảnh RGB 256 × 256, trạng thái 13 chiều, dự báo; bước 20 Hz |
-| Cảnh và người | `intent_policy/sim/`, `intent_policy/scenarios/<task>.py` | Dựng cảnh MuJoCo, chuyển động người, kịch bản từng nhiệm vụ |
-| Trình diễn | `intent_policy/experts/<task>_expert.py` | Expert sinh dữ liệu: nối tiếp (`observed`) và đón trước (`forecast`) |
-| Dự báo người | `intent_policy/intent/manicast_intent.py`, `pif/` | ManiCast trực tuyến: 6 khớp chi trên, 10 mốc, tới 1 s |
-| Dự báo sai lệch (N5) | `intent_policy/intent/forecast_fault.py` | Làm lệch dự báo cổ tay khi đánh giá |
-| Mã hoá dự báo | `intent_policy/policies/forecast_token.py` | `StructuredForecastEncoder`: 60 token, mỗi token 10 đặc trưng (toạ độ, vị trí so với TCP, vận tốc, cờ) |
-| Chính sách | `intent_policy/policies/hri_act/modeling_hri_act.py` | `HRIACTPolicy`: ACT mở rộng, ghép token dự báo vào encoder |
-| Cửa sổ quyết định | `intent_policy/policies/decision_windows.py` | `decision_mask`: lấy cửa sổ từ nhật ký sự kiện của expert |
-| Huấn luyện, DG, AM | `tools/train_policy.py` | DG: `non_decision_forecast_drop`. AM: `idle_sample_weight` (trong `frame_weights`) |
-| Cấu hình mô hình | `configs/policy/` | `m0.yaml` (R-ACT), `m1_noh.yaml` (A-ACT), `ablation_scratch_1213/*.yaml` (Base, +DG, +AM, Uniform+AM, Full) |
-| Đánh giá | `tools/eval_policy.py`, `intent_policy/eval/runner.py` | Vòng lặp kín, các điều kiện N1, mất dự báo (masked), N5, N6, N7 |
-| Chỉ số | `intent_policy/benchmark/metrics.py` | CSR, OC, CT, TSync, Rsp, DSR, HCS, CFR |
-| Bảng kết quả | `tools/std_report.py`, `tools/std_stop_rule.py`, `tools/expert_timing.py` | So theo cặp (McNemar, Wilcoxon), các bảng ở `outputs/official/thuc_nghiem/` |
-| Demo | `tools/demo_live.py` | Mở cảnh MuJoCo, chạy chính sách theo thời gian thực |
-
-## Lệnh chính
-
-```bash
-./run.sh -m tools.eval_policy --checkpoint outputs/official/models/IA-ACT_R3A --tasks I2 --seeds 300860 300861 --out outputs/tmp_eval
-./run.sh -m tools.train_policy --policy-config configs/policy/ablation_scratch_1213/full.yaml --train-config configs/policy/train_m0m1.yaml ...
-./run.sh -m tools.std_report            # sinh lại các bảng kết quả
-./run.sh -m pytest tests -q             # test
-./run.sh scripts/ho_so.py kiem          # đối chiếu sổ hồ sơ đề tài
-```
-
-`./run.sh` dùng Python của env `ur_bullet312`, có `.deps/` (mujoco, ...) trong `PYTHONPATH`.
-
-## Thư mục
+| Environment | `intent_policy/envs/hrc_env.py` | `HRCEnv` (gym): 3 RGB cameras 256 × 256, 13-D state, forecast; 20 Hz step |
+| Scene and person | `intent_policy/sim/`, `intent_policy/scenarios/<task>.py` | MuJoCo scene, human motion, per-task scenario |
+| Experts | `intent_policy/experts/<task>_expert.py` | Demonstration experts: reactive (`observed`) and anticipating (`forecast`) |
+| Human forecast | `intent_policy/intent/manicast_intent.py`, `pif/` | Online ManiCast: 6 upper-body joints, 10 steps, up to 1 s |
+| Forecast faults (N5) | `intent_policy/intent/forecast_fault.py` | Corrupt the wrist forecast during evaluation |
+| Forecast tokens | `intent_policy/policies/forecast_token.py` | `StructuredForecastEncoder`: 60 tokens × 10 features |
+| Policy | `intent_policy/policies/hri_act/modeling_hri_act.py` | `HRIACTPolicy`: ACT with forecast tokens in the encoder |
+| Decision windows | `intent_policy/policies/decision_windows.py` | `decision_mask` from the expert's event log |
+| Training, DG, AM | `tools/train_policy.py` | DG: `non_decision_forecast_drop`; AM: `idle_sample_weight` |
+| Model configs | `configs/policy/` | `m0.yaml` (R-ACT), `m1_noh.yaml` (A-ACT), `ablation_scratch_1213/*.yaml` (Base, +DG, +AM, Uniform+AM, Full) |
+| Evaluation | `tools/eval_policy.py`, `intent_policy/eval/runner.py` | Closed loop; conditions N1, masked forecast, N5, N6, N7 |
+| Metrics | `intent_policy/benchmark/metrics.py` | CSR, OC, CT, TSync, Rsp, DSR, HCS, CFR |
+| Reports | `tools/std_report.py`, `tools/std_stop_rule.py`, `tools/expert_timing.py` | Paired tests (McNemar, Wilcoxon) and result tables |
+| Live demo | `tools/demo_live.py` | Open the MuJoCo viewer and run a policy in real time |
 
 ```text
-intent_policy/  mã nguồn chính (envs, sim, scenarios, experts, intent, policies, benchmark, eval, data, shared)
-pif/            bộ dự báo ManiCast
-tools/          thu dữ liệu, dựng tập train, train, đánh giá, báo cáo, demo
-configs/        cấu hình cảnh, nhiệm vụ, chính sách, huấn luyện, mô hình demo
-scripts/        demo_9task.sh, ho_so.py
-workstation/    kịch bản chạy trên máy thuê (RunPod)
+intent_policy/  main package (envs, sim, scenarios, experts, intent, policies, benchmark, eval, data, shared)
+pif/            ManiCast forecaster wrapper
+tools/          collection, training-set build, training, evaluation, reports, demo
+configs/        scene, task, policy, training and demo-model configs
+scripts/        demo_9task.sh
+workstation/    scripts for rented GPU pods
+assets/         robot, human and object models (see the licence and NOTICE files inside)
 tests/          pytest
-docs/           hồ sơ đề tài (ho_so/), khoá luận (khoa_luan/), ảnh và video cho slide (slide_assets/), báo cáo (reports/)
-outputs/        dữ liệu, checkpoint, kết quả (không vào git); đọc outputs/official/README.md trước
-_archive/       code và video thử nghiệm cũ, không dùng cho lượt chạy chính thức
+docs/           user guides and references
 ```
+
+## Development
+
+```bash
+./run.sh -m pytest tests -q
+ruff check . && ruff format --check .
+```
+
+## Third-party code and assets
+
+- LeRobot (Apache-2.0), ManiCast (see its repository), MuJoCo (Apache-2.0).
+- Household objects from Google Scanned Objects (CC BY 4.0), see `assets/gso/SOURCE.md`.
+- Human body assets derived from HY-Motion 1.0, see `assets/human/LICENSE_HY-Motion-1.0.txt` and `assets/human/NOTICE.txt`.
+- Sources and how far each one was checked: [docs/references.md](docs/references.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party assets keep their own licences.

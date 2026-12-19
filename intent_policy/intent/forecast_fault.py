@@ -5,7 +5,9 @@ horizon. Bone lengths of each forecast pose are preserved. Raw observations,
 human goals and human trajectories are never arguments to mutate. The schedule
 is experiment metadata, never an input feature of ACT.
 """
+
 from dataclasses import dataclass
+
 import numpy as np
 
 
@@ -45,8 +47,7 @@ def corrupt_forecast(xi, current_keypoints, timestamps, horizons, fault: Forecas
         raise ValueError('Nonfinite or empty forecast')
     if hh[0] <= 0 or np.any(np.diff(hh) <= 0):
         raise ValueError('Forecast horizons must be positive and increasing')
-    strength = np.clip(np.minimum((tt - fault.start_s) / fault.ramp_s,
-                                 (fault.end_s - tt) / fault.ramp_s), 0, 1)
+    strength = np.clip(np.minimum((tt - fault.start_s) / fault.ramp_s, (fault.end_s - tt) / fault.ramp_s), 0, 1)
     angle = np.deg2rad(fault.yaw_deg) * strength[:, None] * hh[None] / hh[-1]
     co, si = np.cos(angle), np.sin(angle)
     future = x.astype(np.float64) + now[:, None]

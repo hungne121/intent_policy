@@ -1,5 +1,5 @@
 {
-  "source": "/home/hungdao/ur_ws/src/ur_action_intent/urdf/ur3e_susgrip.urdf",
+  "source": "ur_action_intent/urdf/ur3e_susgrip.urdf",
   "source_sha256": "3db7c7f70b41c452db2a55ce636d76a588348d4fdedf1a463eefa8f165ede990",
   "mujoco_version": "3.3.7",
   "mimics": [

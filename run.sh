@@ -9,4 +9,11 @@ export XDG_CACHE_HOME="$ROOT/.cache"
 export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
 mkdir -p "$ROOT/.cache"
 cd "$ROOT"
-exec "${INTENT_PYTHON:-/home/hungdao/miniforge3/envs/ur_bullet312/bin/python}" "$@"
+# Python: $INTENT_PYTHON, else the conda env `ur_bullet312` if present, else python3 on PATH.
+PY="${INTENT_PYTHON:-}"
+if [ -z "$PY" ]; then
+  for c in "$HOME/miniforge3/envs/ur_bullet312/bin/python" "$HOME/miniconda3/envs/ur_bullet312/bin/python"; do
+    [ -x "$c" ] && PY="$c" && break
+  done
+fi
+exec "${PY:-python3}" "$@"

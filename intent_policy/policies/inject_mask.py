@@ -9,6 +9,7 @@ states that follow, never the error itself. Events (episode sidecar `events`, ne
 Window = [t_start, t_end] (seconds). A start without an end masks until the episode end (conservative).
 Chunk rule: action step k of the chunk of frame f is masked iff frame f + k lies in a window (same episode).
 """
+
 import numpy as np
 
 START = ('injected_close_after_switch', 'injected_wrong_commit', 'injected_early_lift')
@@ -21,8 +22,11 @@ def injected_windows(meta: dict, t_end: float = float('inf')) -> list[tuple[floa
     for ev in sorted(meta.get('events', []), key=lambda e: float(e['t'])):
         if ev['event'] in START and open_t is None:
             open_t = float(ev['t'])
-        elif open_t is not None and (ev['event'] == END or (ev['event'] == 'phase' and ev.get('phase') in FALLBACK_END_PHASES)):
-            out.append((open_t, float(ev['t']))); open_t = None
+        elif open_t is not None and (
+            ev['event'] == END or (ev['event'] == 'phase' and ev.get('phase') in FALLBACK_END_PHASES)
+        ):
+            out.append((open_t, float(ev['t'])))
+            open_t = None
     if open_t is not None:
         out.append((open_t, t_end))
     return out
@@ -62,7 +66,10 @@ def build_frame_masks(ds, ep_meta: dict) -> tuple[np.ndarray, np.ndarray]:
 def apply_chunk_mask(batch: dict, inj: tuple[np.ndarray, np.ndarray], midx, chunk: int) -> dict:
     """OR the injected-error chunk mask into batch['action_is_pad'] (B, chunk)."""
     import torch
-    cm = torch.as_tensor(chunk_mask(inj[0], inj[1], np.asarray(midx.numpy() if hasattr(midx, 'numpy') else midx), chunk),
-                         device=batch['action_is_pad'].device)
+
+    cm = torch.as_tensor(
+        chunk_mask(inj[0], inj[1], np.asarray(midx.numpy() if hasattr(midx, 'numpy') else midx), chunk),
+        device=batch['action_is_pad'].device,
+    )
     batch['action_is_pad'] = batch['action_is_pad'] | cm
     return batch

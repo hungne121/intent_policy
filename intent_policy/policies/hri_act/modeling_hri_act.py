@@ -18,14 +18,14 @@ M0 / M1-noH are plain LeRobot ACT. `per_sample_l1` gives the masked L1 of each s
 action head output is captured by a forward hook), for the per-task / per-variant loss logs (07/QĐ-HL H); the training
 loss itself stays LeRobot's ACTPolicy.forward (masked L1 + kl_weight x KL).
 """
+
 from collections import deque
 
 import torch
 import torch.nn.functional as F
-from torch import Tensor
-
 from lerobot.policies.act.modeling_act import ACTPolicy, ACTTemporalEnsembler
 from lerobot.utils.constants import ACTION, OBS_IMAGES
+from torch import Tensor
 
 from intent_policy.policies.hri_act.configuration_hri_act import INTENT_GROUPS, TOKENS_V32, HRIACTConfig
 from intent_policy.policies.intent_act import IntentACT
@@ -48,12 +48,19 @@ class HRIACTPolicy(ACTPolicy):
     def __init__(self, config: HRIACTConfig, **kwargs):
         super().__init__(config, **kwargs)
         if config.intent_token_cfg is not None or config.use_task_token or config.use_forecast:
-            self.model = IntentACT(config, config.intent_token_cfg, config.n_tasks, config.instruction_sizes,
-                                   config.forecast_token_cfg)
-        self.restricted_head = RestrictedActionHead(config.dim_model, config.num_restricted_actions,
-                                                    config.restricted_head_hidden_dim)
-        self.intent_fusion = IntentFusion(config.dim_model, dict(config.intent_branch_dims), config.intent_hidden_dim,
-                                          config.intent_embed_dim) if config.use_intent and config.intent_arch == 'fusion' else None
+            self.model = IntentACT(
+                config, config.intent_token_cfg, config.n_tasks, config.instruction_sizes, config.forecast_token_cfg
+            )
+        self.restricted_head = RestrictedActionHead(
+            config.dim_model, config.num_restricted_actions, config.restricted_head_hidden_dim
+        )
+        self.intent_fusion = (
+            IntentFusion(
+                config.dim_model, dict(config.intent_branch_dims), config.intent_hidden_dim, config.intent_embed_dim
+            )
+            if config.use_intent and config.intent_arch == 'fusion'
+            else None
+        )
         self._latent: Tensor | None = None
         self._intent_input: dict | None = None
         self._actions_hat: Tensor | None = None
@@ -94,8 +101,10 @@ class HRIACTPolicy(ACTPolicy):
         if self.config.intent_mask:
             self._intent_input = {k: torch.zeros(b, d, device=dev) for k, d in self.config.intent_branch_dims.items()}
         else:
-            self._intent_input = {k: torch.cat([batch[f].reshape(b, -1).float() for f in keys], dim=-1)
-                                  for k, keys in self.config.intent_branches.items()}
+            self._intent_input = {
+                k: torch.cat([batch[f].reshape(b, -1).float() for f in keys], dim=-1)
+                for k, keys in self.config.intent_branches.items()
+            }
 
     @property
     def intent_encoder(self):
@@ -124,32 +133,45 @@ class HRIACTPolicy(ACTPolicy):
             g = lambda k, n: batch[f'intent.{k}'].to(dev).float().reshape(b, n)
             S = cfg.intent_schema
             K, W, P = len(S['targets']), len(S['who']), len(S['phases'])
-            batch['intent'] = dict(p_who=g('p_who', W), c_who=g('c_who', W), p_target=g('p_target', K),
-                                   c_target=g('c_target', K), occupancy=g('occupancy', 7), tte=g('tte', 1),
-                                   tte_std=g('tte_std', 1), phase=g('phase', P), confidence=g('confidence', 2),
-                                   xi=enc.normalize_xi(batch['intent.xi'].to(dev).float()))
+            batch['intent'] = dict(
+                p_who=g('p_who', W),
+                c_who=g('c_who', W),
+                p_target=g('p_target', K),
+                c_target=g('c_target', K),
+                occupancy=g('occupancy', 7),
+                tte=g('tte', 1),
+                tte_std=g('tte_std', 1),
+                phase=g('phase', P),
+                confidence=g('confidence', 2),
+                xi=enc.normalize_xi(batch['intent.xi'].to(dev).float()),
+            )
         if batch.get('intent_keep') is None:
             if self.training and (cfg.intent_p_drop_group > 0 or cfg.intent_p_drop_all > 0):
                 batch['intent_keep'] = enc.sample_keep(b, dev, cfg.intent_p_drop_group, cfg.intent_p_drop_all)
             elif not self.training and set(cfg.intent_keep) != set(INTENT_GROUPS):
-                batch['intent_keep'] = {gr: torch.full((b,), gr in cfg.intent_keep, dtype=torch.bool, device=dev)
-                                        for gr in INTENT_GROUPS}
+                batch['intent_keep'] = {
+                    gr: torch.full((b,), gr in cfg.intent_keep, dtype=torch.bool, device=dev) for gr in INTENT_GROUPS
+                }
         return batch
 
     def _with_intent_v32(self, batch: dict, b: int, dev) -> dict:
         """Contract v3.2 fields intent.* -> batch['intent'] (raw: IntentEncoderV32 normalises xi / hand_hist) and
         batch['intent_keep']: token dropout in training, the configured `intent_keep` tokens in evaluation."""
         from intent_policy.intent.contract import field_shapes_v32
+
         cfg, enc = self.config, self.intent_encoder
         if 'intent' not in batch:
-            batch['intent'] = {k: batch[f'intent.{k}'].to(dev).float().reshape((b,) + tuple(shape))
-                               for k, shape in field_shapes_v32(cfg.intent_schema).items()}
+            batch['intent'] = {
+                k: batch[f'intent.{k}'].to(dev).float().reshape((b,) + tuple(shape))
+                for k, shape in field_shapes_v32(cfg.intent_schema).items()
+            }
         if batch.get('intent_keep') is None:
             if self.training and (cfg.intent_p_drop_group > 0 or cfg.intent_p_drop_all > 0):
                 batch['intent_keep'] = enc.sample_keep(b, dev, cfg.intent_p_drop_group, cfg.intent_p_drop_all)
             elif not self.training and set(cfg.intent_keep) != set(TOKENS_V32):
-                batch['intent_keep'] = {t: torch.full((b,), t in cfg.intent_keep, dtype=torch.bool, device=dev)
-                                        for t in TOKENS_V32}
+                batch['intent_keep'] = {
+                    t: torch.full((b,), t in cfg.intent_keep, dtype=torch.bool, device=dev) for t in TOKENS_V32
+                }
         return batch
 
     def set_ensemble_reset(self, star: float | None) -> None:
@@ -187,7 +209,11 @@ class HRIACTPolicy(ACTPolicy):
         the target confidence first exceeds 0.8 after having been below it. v3.2: the decision rule of
         `set_ensemble_reset` when it is on."""
         intent = batch.get('intent')
-        ens = self._restricted_ensembler if self.config.action_mode == 'restricted' else getattr(self, 'temporal_ensembler', None)
+        ens = (
+            self._restricted_ensembler
+            if self.config.action_mode == 'restricted'
+            else getattr(self, 'temporal_ensembler', None)
+        )
         if self.config.temporal_ensemble_coeff is not None and ens is not None:
             self._maybe_reset_on_decision(batch, ens)
         if intent is None or self.config.temporal_ensemble_coeff is None or ens is None or 'confidence' not in intent:
@@ -246,9 +272,9 @@ class HRIACTPolicy(ACTPolicy):
                 return self._forward_decision(batch, float(dl['alpha']))
             return super().forward(batch)
         actions_hat, (mu, log_sigma_x2), latent = self._run_act(batch)
-        logits = self.restricted_head(latent)                                   # (B, S, 9)
+        logits = self.restricted_head(latent)  # (B, S, 9)
         key = self.config.restricted_label_key
-        labels = batch[key].long().reshape(logits.shape[:2])                    # (B, S)
+        labels = batch[key].long().reshape(logits.shape[:2])  # (B, S)
         valid = ~batch[f'{key}_is_pad']
         ce = F.cross_entropy(logits.reshape(-1, logits.shape[-1]), labels.reshape(-1), reduction='none')
         ce = (ce * valid.reshape(-1)).sum() / valid.sum().clamp_min(1)
@@ -258,7 +284,9 @@ class HRIACTPolicy(ACTPolicy):
         loss = ce
         info = {'ce_loss': ce.item(), 'chunk_accuracy': acc.item(), 'step0_accuracy': acc0.item()}
         if self.config.continuous_aux_weight > 0 and ACTION in batch:
-            l1 = (F.l1_loss(batch[ACTION], actions_hat, reduction='none') * ~batch['action_is_pad'].unsqueeze(-1)).mean()
+            l1 = (
+                F.l1_loss(batch[ACTION], actions_hat, reduction='none') * ~batch['action_is_pad'].unsqueeze(-1)
+            ).mean()
             loss = loss + self.config.continuous_aux_weight * l1
             info['aux_l1_loss'] = l1.item()
         if self.config.use_vae and log_sigma_x2 is not None:
@@ -277,14 +305,18 @@ class HRIACTPolicy(ACTPolicy):
         actions_hat, (mu, log_sigma_x2) = self.model(batch)
         err = (batch[ACTION] - actions_hat).abs()
         valid = (~batch['action_is_pad']).unsqueeze(-1).to(err.dtype)
-        a = (err * valid).sum((1, 2))                                              # (B,)
+        a = (err * valid).sum((1, 2))  # (B,)
         w = 1.0 + alpha * batch['decision_mask'].reshape(-1).to(err.dtype)
-        has = (valid.sum((1, 2)) > 0).to(err.dtype)          # 35/QĐ-HL A4: a sample whose every step is masked (injected-error
-        w = w * has                                           # mask) carries no loss, so it must not weigh in the normaliser either
+        has = (valid.sum((1, 2)) > 0).to(err.dtype)  # 35/QĐ-HL A4: a sample whose every step is masked (injected-error
+        w = w * has  # mask) carries no loss, so it must not weigh in the normaliser either
         n_valid = (valid.sum() * err.shape[-1]).clamp_min(1)
         l1 = (w * a).sum() / w.sum().clamp_min(1e-8) * (has.sum().clamp_min(1) / n_valid)
         plain = a.sum() / n_valid
-        info = {'l1_loss': plain.item(), 'weighted_l1_loss': l1.item(), 'decision_frac': batch['decision_mask'].float().mean().item()}
+        info = {
+            'l1_loss': plain.item(),
+            'weighted_l1_loss': l1.item(),
+            'decision_frac': batch['decision_mask'].float().mean().item(),
+        }
         loss = l1
         if self.config.use_vae and log_sigma_x2 is not None:
             kld = (-0.5 * (1 + log_sigma_x2 - mu.pow(2) - log_sigma_x2.exp())).sum(-1).mean()
@@ -314,8 +346,12 @@ class HRIACTPolicy(ACTPolicy):
 
         def post(mod, args, kwargs, output):
             attn['w'] = output[1]
+
         layer = self.model.decoder.layers[-1].multihead_attn
-        h1, h2 = layer.register_forward_pre_hook(pre, with_kwargs=True), layer.register_forward_hook(post, with_kwargs=True)
+        h1, h2 = (
+            layer.register_forward_pre_hook(pre, with_kwargs=True),
+            layer.register_forward_hook(post, with_kwargs=True),
+        )
         try:
             act_true, _ = self.model(b)
         finally:
@@ -325,18 +361,20 @@ class HRIACTPolicy(ACTPolicy):
         out['zh_abs_mean'] = float(z.abs().mean())
         if hasattr(fe, 'dead_unit_ratio'):
             out['dead_unit_ratio'] = fe.dead_unit_ratio()
-        else:                                                                       # M1 MLP: ReLU after the first Linear
+        else:  # M1 MLP: ReLU after the first Linear
             x, valid = fe.features(b)
             pre_act = fe.mlp[0](torch.cat([x.flatten(1), (valid > 0.5).to(x.dtype)[:, None]], 1))
             out['dead_unit_ratio'] = float((pre_act.max(0).values <= 0).float().mean())
-        w = attn['w']                                                               # (B, chunk, S)
+        w = attn['w']  # (B, chunk, S)
         n_1d = 1 + bool(self.config.robot_state_feature) + bool(self.config.env_state_feature)
         n_f = fe.n_tokens
-        out['attn_mass_forecast'] = float(w[..., n_1d:n_1d + n_f].sum(-1).mean())
+        out['attn_mass_forecast'] = float(w[..., n_1d : n_1d + n_f].sum(-1).mean())
         out['attn_uniform_share'] = n_f / w.shape[-1]
         fk, vk = self.config.forecast_key, self.config.forecast_valid_key
-        for name, alt in (('shuffled', dict(b, **{fk: b[fk][shuffle_perm], vk: b[vk][shuffle_perm]})),
-                          ('masked', dict(b, **{fk: torch.zeros_like(b[fk]), vk: torch.zeros_like(b[vk])}))):
+        for name, alt in (
+            ('shuffled', dict(b, **{fk: b[fk][shuffle_perm], vk: b[vk][shuffle_perm]})),
+            ('masked', dict(b, **{fk: torch.zeros_like(b[fk]), vk: torch.zeros_like(b[vk])})),
+        ):
             act, _ = self.model(alt)
             ok = (~b['action_is_pad']).unsqueeze(-1).to(act.dtype)
             out[f'sens_{name}'] = float(((act - act_true).abs() * ok).sum() / (ok.sum() * act.shape[-1]).clamp_min(1))
@@ -381,7 +419,9 @@ class HRIACTPolicy(ACTPolicy):
     @torch.no_grad()
     def select_action(self, batch: dict[str, Tensor]) -> Tensor:
         if self.config.action_mode != 'continuous':
-            raise RuntimeError('select_action returns continuous actions; use select_restricted_action in restricted mode')
+            raise RuntimeError(
+                'select_action returns continuous actions; use select_restricted_action in restricted mode'
+            )
         if self.config.temporal_ensemble_coeff is not None:
             self.eval()
             batch = self._with_intent(batch)

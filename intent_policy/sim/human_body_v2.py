@@ -16,22 +16,26 @@ position into a whole-body pose:
 Segments are rendered as visual-only mocap bodies; capsule/sphere proxies of the arms, torso and head
 are used for the human-robot distance and contact checks.
 """
+
 from __future__ import annotations
+
 import json
+
 import mujoco
 import numpy as np
+
 from intent_policy.sim.base_env import ROOT
 
-PROXIES = ('hand', 'forearm', 'upperarm', 'torso', 'head')   # invisible distance proxies (mocap bodies human_<name>)
+PROXIES = ('hand', 'forearm', 'upperarm', 'torso', 'head')  # invisible distance proxies (mocap bodies human_<name>)
 
-SIDE = {'r': 1.0, 'l': -1.0}          # the human faces -X, so +Y is the human's right
+SIDE = {'r': 1.0, 'l': -1.0}  # the human faces -X, so +Y is the human's right
 PALM_DOWN = np.array([0.0, 0.0, -1.0])  # palm normal in the T-pose
-MAX_WRIST_DEG = 70.0                    # wrist bend limit when aiming the pointing hand
-SELF_ITER = 10                          # self-clearance re-poses per tick (cfg self_clearance_m)
-IDLE_SHIFT_STEP = 0.004                 # m per applied pose: the hanging arm's clearance shift moves at most this fast
-IDLE_SHIFT_RELAX = 0.10                 # per pose: fraction of the shift released when no clearance push is needed
-SELF_PAD_M = 0.05                       # self_depth: arm points farther than this outside a body mesh's box are skipped
-                                        #   (their depth is below -SELF_PAD_M; clearances are reported down to -SELF_PAD_M)
+MAX_WRIST_DEG = 70.0  # wrist bend limit when aiming the pointing hand
+SELF_ITER = 10  # self-clearance re-poses per tick (cfg self_clearance_m)
+IDLE_SHIFT_STEP = 0.004  # m per applied pose: the hanging arm's clearance shift moves at most this fast
+IDLE_SHIFT_RELAX = 0.10  # per pose: fraction of the shift released when no clearance push is needed
+SELF_PAD_M = 0.05  # self_depth: arm points farther than this outside a body mesh's box are skipped
+#   (their depth is below -SELF_PAD_M; clearances are reported down to -SELF_PAD_M)
 
 
 def rotation(axis, angle: float) -> np.ndarray:
@@ -41,9 +45,13 @@ def rotation(axis, angle: float) -> np.ndarray:
         return np.eye(3)
     x, y, z = axis / n
     c, s, C = np.cos(angle), np.sin(angle), 1 - np.cos(angle)
-    return np.array([[c + x * x * C, x * y * C - z * s, x * z * C + y * s],
-                     [y * x * C + z * s, c + y * y * C, y * z * C - x * s],
-                     [z * x * C - y * s, z * y * C + x * s, c + z * z * C]])
+    return np.array(
+        [
+            [c + x * x * C, x * y * C - z * s, x * z * C + y * s],
+            [y * x * C + z * s, c + y * y * C, y * z * C - x * s],
+            [z * x * C - y * s, z * y * C + x * s, c + z * z * C],
+        ]
+    )
 
 
 def frame(direction, normal) -> np.ndarray:
@@ -84,10 +92,10 @@ class HumanBody:
         place = lambda p: offset + self.R_yaw @ np.asarray(p, float)
         self.J = {k: place(v) for k, v in skel['joints'].items()}
         self.palm_T = {s: place(p) for s, p in skel['palm'].items()}
-        self.forward = self.R_yaw @ np.array([-1.0, 0.0, 0.0])    # facing direction (world)
+        self.forward = self.R_yaw @ np.array([-1.0, 0.0, 0.0])  # facing direction (world)
         self.segments = list(skel['segments'])
         self.active = cfg.get('active_arm', 'r')
-        self.default_active = self.active               # restored at every scenario reset (I2 switches arms)
+        self.default_active = self.active  # restored at every scenario reset (I2 switches arms)
         self.idle = 'l' if self.active == 'r' else 'r'
         self.max_lean = np.radians(float(cfg.get('max_lean_deg', 60.0)))
         self.head_pitch = np.radians(float(cfg.get('head_pitch_deg', 15.0)))
@@ -96,7 +104,9 @@ class HumanBody:
         # infinite slope at full extension): the elbow never straightens beyond this fraction of L1 + L2, the
         # waist lean (reach_margin below it) does the rest. Absent: 1.0 (as before).
         self.max_extension = float(cfg.get('max_extension', 1.0))
-        self.idle_palm_offset = np.asarray(cfg.get('idle_palm_offset', [0.10, 0.05, 0.50]), float)  # forward, outward, down
+        self.idle_palm_offset = np.asarray(
+            cfg.get('idle_palm_offset', [0.10, 0.05, 0.50]), float
+        )  # forward, outward, down
         # `self_clearance_m` (decision 46/QĐ-DL, docs/reports/do_tay_xuyen_than_2026-11-06.md): a pose whose forearm or
         # hand sinks into the torso or the hips / legs gets that palm pushed out along the outward normal of the nearest
         # slab-hull edge by the depth plus this clearance, then re-posed (SELF_ITER times). Absent: no correction (the
@@ -123,8 +133,8 @@ class HumanBody:
         self.lean_rate = float(cfg['lean_rate_deg_s']) if cfg.get('lean_rate_deg_s') is not None else None
         self.lean_dt = float(cfg.get('lean_dt_s', 0.05))
         self._lean_prev = None
-        self._idle_shift_prev = None    # rate-limited with the lean (13/11): the hanging arm twitched as the torso leaned
-        self._idle_rest_prev = None     # persistent self-clearance rest shift of the hanging arm (14/11)
+        self._idle_shift_prev = None  # rate-limited with the lean (13/11): the hanging arm twitched as the torso leaned
+        self._idle_rest_prev = None  # persistent self-clearance rest shift of the hanging arm (14/11)
         # `idle_clearance_m` (47/QĐ-DL step 1, the idle arm's rest): the hanging idle arm keeps this clearance from the
         # torso and the hips / legs. Its rest target turns with the leaning torso, so a lean towards the working hand put
         # the idle hand 48-71 mm into the hip (I1 lower_coaster, I2 / C1 / C3 pilot 06/11); the rest target is moved out
@@ -136,9 +146,11 @@ class HumanBody:
         self.L2 = {s: float(np.linalg.norm(J[f'{S}_Wrist'] - J[f'{S}_Elbow'])) for s, S in (('l', 'L'), ('r', 'R'))}
         self.Lp = {s: float(np.linalg.norm(self.palm_T[s] - J[f'{S}_Wrist'])) for s, S in (('l', 'L'), ('r', 'R'))}
         self.torso_length = float(np.linalg.norm(J['Neck'] - J['Spine1']))
-        self.index_ray = {s: [place(q) for q in skel['index_ray'][s]] for s in ('l', 'r')} if 'index_ray' in skel else None
+        self.index_ray = (
+            {s: [place(q) for q in skel['index_ray'][s]] for s in ('l', 'r')} if 'index_ray' in skel else None
+        )
         self.shape_order = list(skel['segments'][f'{self.active}_hand'].get('variants', {}))
-        self.shape_state = None                  # (from shape, to shape, percent) of the smooth hand-shape change
+        self.shape_state = None  # (from shape, to shape, percent) of the smooth hand-shape change
         # `hand`: the grasp anchor carries the active hand segment's orientation too, so a held object keeps its pose
         # in the hand (a rigid grasp). Default `world` keeps the anchor axis-aligned (legacy scenes, reproducibility).
         self.held_object_frame = cfg.get('held_object_frame', 'world')
@@ -165,13 +177,17 @@ class HumanBody:
         self.hand_meshes = {v: model.mesh(f'human_{hand}_{v}').id for v in self.skeleton['segments'][hand]['variants']}
         idle = f'{self.idle}_hand'
         self.idle_hand_geom = model.geom(f'human_seg_{idle}_mesh').id
-        self.idle_hand_meshes = {v: model.mesh(f'human_{idle}_{v}').id
-                                 for v in self.skeleton['segments'][idle].get('variants', {})}
+        self.idle_hand_meshes = {
+            v: model.mesh(f'human_{idle}_{v}').id for v in self.skeleton['segments'][idle].get('variants', {})
+        }
         self.compiled_hand_geoms = {}
         for side in (self.active, self.idle):
             segment = f'{side}_hand'
-            default = next(v for v, file in self.skeleton['segments'][segment]['variants'].items()
-                           if file == self.skeleton['segments'][segment]['mesh'])
+            default = next(
+                v
+                for v, file in self.skeleton['segments'][segment]['variants'].items()
+                if file == self.skeleton['segments'][segment]['mesh']
+            )
             variants = {}
             for variant in self.skeleton['segments'][segment]['variants']:
                 name = f'human_seg_{segment}_mesh' if variant == default else f'human_seg_{segment}_variant_{variant}'
@@ -184,10 +200,19 @@ class HumanBody:
         self._body_slabs, self._arm_points = None, {}
         if self.self_clearance is not None:
             from intent_policy.sim.human_self_check import _mesh_vertices
+
             gid = lambda n: model.geom(n).id
             self._self_body = {b: v for b, v in self.body_slabs().items() if b in ('torso', 'pelvis')}
-            self._self_arm = {s: {p: (*self._geom_offset(gid(f'human_seg_{s}_{p}_mesh')), _mesh_vertices(model, gid(f'human_seg_{s}_{p}_mesh'))[::3])
-                                  for p in ('forearm', 'hand')} for s in ('l', 'r')}
+            self._self_arm = {
+                s: {
+                    p: (
+                        *self._geom_offset(gid(f'human_seg_{s}_{p}_mesh')),
+                        _mesh_vertices(model, gid(f'human_seg_{s}_{p}_mesh'))[::3],
+                    )
+                    for p in ('forearm', 'hand')
+                }
+                for s in ('l', 'r')
+            }
 
     def _geom_offset(self, g):
         """Frame of geom g in its (mocap) segment body frame: (position, rotation)."""
@@ -200,9 +225,12 @@ class HumanBody:
         collection gate's self check (sim/human_self_check.py) cuts them."""
         if self._body_slabs is None:
             from intent_policy.sim.human_self_check import BODY, BodySlabs, _mesh_vertices
+
             m = self.model
             vert = {b: _mesh_vertices(m, m.geom(f'human_seg_{b}_mesh').id) for b in BODY}
-            self._body_slabs = {b: (*self._geom_offset(m.geom(f'human_seg_{b}_mesh').id), BodySlabs(vert[b])) for b in BODY}
+            self._body_slabs = {
+                b: (*self._geom_offset(m.geom(f'human_seg_{b}_mesh').id), BodySlabs(vert[b])) for b in BODY
+            }
             self._slab_box = {b: (v.min(axis=0) - SELF_PAD_M, v.max(axis=0) + SELF_PAD_M) for b, v in vert.items()}
         return self._body_slabs
 
@@ -213,6 +241,7 @@ class HumanBody:
         key = (side, part, variant)
         if key not in self._arm_points:
             from intent_policy.sim.human_self_check import ARM_STRIDE
+
             m = self.model
             g = m.geom(f'human_seg_{side}_{part}_mesh').id
             mid = int(m.geom_dataid[g])
@@ -228,20 +257,27 @@ class HumanBody:
             else:
                 gp, gR = self._geom_offset(g)
                 a, n = int(m.mesh_vertadr[mid]), int(m.mesh_vertnum[mid])
-                self._arm_points[key] = gp + np.asarray(m.mesh_vert[a:a + n], float)[::ARM_STRIDE] @ gR.T
+                self._arm_points[key] = gp + np.asarray(m.mesh_vert[a : a + n], float)[::ARM_STRIDE] @ gR.T
         return self._arm_points[key]
 
     def shape_at(self, shape_from: str | None, target: str, progress: float) -> str:
         """The active hand's mesh variant at `progress` (0..1) of a motion forming shape_from -> target, as
         _shape_variant shows it (25 % blend steps); the target when no blend applies."""
-        if (shape_from is None or shape_from == target or shape_from not in self.shape_order
-                or target not in self.shape_order):
+        if (
+            shape_from is None
+            or shape_from == target
+            or shape_from not in self.shape_order
+            or target not in self.shape_order
+        ):
             return target
         pct = int(round(float(np.clip(progress, 0.0, 1.0)) * 4)) * 25
         if pct in (0, 100):
             return shape_from if pct == 0 else target
-        x, y, q = (shape_from, target, pct) if self.shape_order.index(shape_from) < self.shape_order.index(target) \
+        x, y, q = (
+            (shape_from, target, pct)
+            if self.shape_order.index(shape_from) < self.shape_order.index(target)
             else (target, shape_from, 100 - pct)
+        )
         name = f'{x}-{y}-{q}'
         return name if name in self.hand_meshes else target
 
@@ -258,7 +294,7 @@ class HumanBody:
         that direction, for the arm points moved idle_clearance_m inwards to leave the slab hulls (exit_along), so it
         is 0 while the arm is farther than the clearance and grows continuously; re-posed SELF_ITER times at most."""
         s, c = self.idle, self.idle_clearance
-        out = self.R_yaw @ np.array([0.0, SIDE[s], 0.0])          # the idle side, outward, horizontal
+        out = self.R_yaw @ np.array([0.0, SIDE[s], 0.0])  # the idle side, outward, horizontal
         shift = 0.0
         shapes = (self.visible_shape(s),)
         for _ in range(SELF_ITER):
@@ -280,7 +316,7 @@ class HumanBody:
             shift += need
             pose = self.pose(palm, point_at, palm_up, aim_blend, None, idle_palm_up, {s: shift * out})
         if self.lean_rate is not None and self._idle_shift_prev is not None:
-            step = .004                                     # m per applied pose (0.08 m/s at 20 Hz)
+            step = 0.004  # m per applied pose (0.08 m/s at 20 Hz)
             limited = float(np.clip(shift, self._idle_shift_prev - step, self._idle_shift_prev + step))
             if abs(limited - shift) > 1e-6:
                 shift = limited
@@ -301,7 +337,7 @@ class HumanBody:
             pos, R = seg[f'{s}_forearm']
             pts.append(pos + self._segment_points(s, 'forearm') @ np.asarray(R).T)
             pos, R = seg[f'{s}_hand']
-            for v in (variants or (None,)):
+            for v in variants or (None,):
                 q = self._segment_points(s, 'hand', v)
                 if q is not None:
                     pts.append(pos + q @ np.asarray(R).T)
@@ -311,7 +347,7 @@ class HumanBody:
             pos, R = seg[b]
             local = (p - (pos + np.asarray(R) @ gp)) @ (np.asarray(R) @ gR)
             lo, hi = self._slab_box[b]
-            near = local[np.all((local >= lo) & (local <= hi), axis=1)]     # only points near the segment's mesh
+            near = local[np.all((local >= lo) & (local <= hi), axis=1)]  # only points near the segment's mesh
             if len(near):
                 depth = max(depth, float(slabs.depth(near).max()))
         return depth
@@ -331,19 +367,28 @@ class HumanBody:
     def reset_shape(self) -> None:
         self.shape_state = None
 
-    def _shape_variant(self, target: str, smooth: bool, shape_from: str | None = None,
-                       progress: float | None = None) -> str:
+    def _shape_variant(
+        self, target: str, smooth: bool, shape_from: str | None = None, progress: float | None = None
+    ) -> str:
         """Hand mesh variant: `target` at once, or (smooth) one 25 % blend step per call towards it; with `progress`
         (0..1, the gesture's own motion progress) the blend shape_from -> target at that fraction (25 % steps), so the
         hand forms with the arm motion instead of at its first frame."""
-        if progress is not None and shape_from is not None and shape_from != target \
-                and shape_from in self.shape_order and target in self.shape_order:
+        if (
+            progress is not None
+            and shape_from is not None
+            and shape_from != target
+            and shape_from in self.shape_order
+            and target in self.shape_order
+        ):
             pct = int(round(float(np.clip(progress, 0.0, 1.0)) * 4)) * 25
             self.shape_state = (target, target, 100)
             if pct in (0, 100):
                 return shape_from if pct == 0 else target
-            x, y, q = (shape_from, target, pct) if self.shape_order.index(shape_from) < self.shape_order.index(target) \
+            x, y, q = (
+                (shape_from, target, pct)
+                if self.shape_order.index(shape_from) < self.shape_order.index(target)
                 else (target, shape_from, 100 - pct)
+            )
             name = f'{x}-{y}-{q}'
             if name in self.hand_meshes:
                 return name
@@ -355,7 +400,7 @@ class HumanBody:
             pct = min(pct + 25, 100)
         elif target == a:
             pct = max(pct - 25, 0)
-        else:                                   # a new target: continue from the nearer end
+        else:  # a new target: continue from the nearer end
             a, b, pct = (a if pct <= 50 else b), target, 25
         if pct in (0, 100):
             a = b = a if pct == 0 else b
@@ -366,10 +411,21 @@ class HumanBody:
         x, y, q = (a, b, pct) if self.shape_order.index(a) < self.shape_order.index(b) else (b, a, 100 - pct)
         return f'{x}-{y}-{q}'
 
-    def apply(self, data, palm, point_at=None, hand_shape: str = 'relaxed', palm_up: float = 0.0,
-              smooth: bool = False, aim_blend: float = 1.0, shape_from: str | None = None,
-              shape_progress: float | None = None, idle_palm=None, idle_shape: str | None = None,
-              idle_palm_up: float = 0.0) -> dict:
+    def apply(
+        self,
+        data,
+        palm,
+        point_at=None,
+        hand_shape: str = 'relaxed',
+        palm_up: float = 0.0,
+        smooth: bool = False,
+        aim_blend: float = 1.0,
+        shape_from: str | None = None,
+        shape_progress: float | None = None,
+        idle_palm=None,
+        idle_shape: str | None = None,
+        idle_palm_up: float = 0.0,
+    ) -> dict:
         """Pose the bound model for a palm position: segments, distance proxies, grasp anchor, hand mesh.
         `aim_blend` / `shape_progress`: how far a pointing hand has formed (the arm motion's progress, 2026-10-12).
         `idle_palm` / `idle_shape` / `idle_palm_up`: the other hand's target and shape (two-handed actions)."""
@@ -392,7 +448,7 @@ class HumanBody:
                 if self.active in push:
                     palm = palm + push[self.active]
                 if self.idle in push:
-                    if idle_t is None:          # a hanging hand keeps its rest orientation: shift the rest target
+                    if idle_t is None:  # a hanging hand keeps its rest orientation: shift the rest target
                         rest_shift[self.idle] = rest_shift.get(self.idle, 0.0) + push[self.idle]
                         pushed_idle = True
                     else:
@@ -403,7 +459,7 @@ class HumanBody:
                 prev = self._idle_rest_prev if self._idle_rest_prev is not None else np.zeros(3)
                 want = np.asarray(rest_shift.get(self.idle, np.zeros(3)), float)
                 if not pushed_idle:
-                    want = prev * (1.0 - IDLE_SHIFT_RELAX)      # no push needed: ease back towards the plain rest
+                    want = prev * (1.0 - IDLE_SHIFT_RELAX)  # no push needed: ease back towards the plain rest
                 delta = want - prev
                 if np.linalg.norm(delta) > IDLE_SHIFT_STEP:
                     want = prev + delta * (IDLE_SHIFT_STEP / np.linalg.norm(delta))
@@ -459,12 +515,14 @@ class HumanBody:
         (upper arm / forearm segment pivots), `head`; s = r | l."""
         out = []
         for name in names:
-            if name == 'head':                                         # head joint (rendered pose, gaze proxy)
+            if name == 'head':  # head joint (rendered pose, gaze proxy)
                 out.append(np.asarray(pose['head'], float))
                 continue
             s, part = name.split('_', 1)
-            if part in ('shoulder', 'elbow'):                          # pivots of the upper arm / forearm segments
-                out.append(np.asarray(pose['segments'][f"{s}_{'upperarm' if part == 'shoulder' else 'forearm'}"][0], float))
+            if part in ('shoulder', 'elbow'):  # pivots of the upper arm / forearm segments
+                out.append(
+                    np.asarray(pose['segments'][f"{s}_{'upperarm' if part == 'shoulder' else 'forearm'}"][0], float)
+                )
                 continue
             wrist, R = pose['segments'][f'{s}_hand']
             if part == 'wrist':
@@ -472,8 +530,10 @@ class HumanBody:
             elif part in ('index_base', 'index_tip'):
                 if self.index_ray is None:
                     raise ValueError('the skeleton has no index finger ray')
-                q = self.index_ray[s][0 if part == 'index_base' else 1] - self.J[f'{s.upper()}_Wrist']   # placed T-pose offset
-                out.append(wrist + R @ self.R_yaw.T @ q)                      # segment rotations act on T-pose axes
+                q = (
+                    self.index_ray[s][0 if part == 'index_base' else 1] - self.J[f'{s.upper()}_Wrist']
+                )  # placed T-pose offset
+                out.append(wrist + R @ self.R_yaw.T @ q)  # segment rotations act on T-pose axes
             else:
                 raise KeyError(f'unknown keypoint {name!r}')
         return np.asarray(out, float)
@@ -526,8 +586,8 @@ class HumanBody:
         v = end - shoulder
         D = float(np.clip(np.linalg.norm(v), abs(L1 - L2) + 1e-3, min(L1 + L2 - 1e-4, self.max_extension * (L1 + L2))))
         u = unit(v)
-        a = np.arccos(np.clip((L1 ** 2 + D ** 2 - L2 ** 2) / (2 * L1 * D), -1.0, 1.0))
-        hint = unit(self.R_yaw @ [0.35, 0.6 * side, -1.0])   # elbow backwards, outwards and down
+        a = np.arccos(np.clip((L1**2 + D**2 - L2**2) / (2 * L1 * D), -1.0, 1.0))
+        hint = unit(self.R_yaw @ [0.35, 0.6 * side, -1.0])  # elbow backwards, outwards and down
         w = hint - np.dot(hint, u) * u
         w = unit(w) if np.linalg.norm(w) > 1e-6 else np.array([0.0, 0.0, -1.0])
         elbow = shoulder + L1 * (np.cos(a) * u + np.sin(a) * w)
@@ -537,14 +597,22 @@ class HumanBody:
         J = self.J
         n = palm_normal if fore_normal is None else fore_normal
         rest = frame(J[f'{S}_Wrist'] - J[f'{S}_Elbow'], PALM_DOWN).T @ self.R_yaw
-        R_up = frame(elbow - shoulder, palm_normal) @ frame(J[f'{S}_Elbow'] - J[f'{S}_Shoulder'], PALM_DOWN).T @ self.R_yaw
-        return dict(elbow=elbow, wrist=wrist, palm=wrist + self.Lp[s] * hand, R_up=R_up, R_fo=frame(fore, n) @ rest,
-                    R_hand=frame(hand, n) @ rest)
+        R_up = (
+            frame(elbow - shoulder, palm_normal) @ frame(J[f'{S}_Elbow'] - J[f'{S}_Shoulder'], PALM_DOWN).T @ self.R_yaw
+        )
+        return dict(
+            elbow=elbow,
+            wrist=wrist,
+            palm=wrist + self.Lp[s] * hand,
+            R_up=R_up,
+            R_fo=frame(fore, n) @ rest,
+            R_hand=frame(hand, n) @ rest,
+        )
 
     def _level_hand(self, s: str, shoulder, target, palm_normal, fore_normal, arm: dict, palm_up: float) -> dict:
         """Receiving: the wrist bends (at most MAX_WRIST_DEG) so that the upturned hand lies level, in proportion to
         `palm_up`, like a hand held out flat for an object; the palm centre stays on `target` (the wrist moves)."""
-        for _ in range(3):                      # the level heading follows the re-solved forearm
+        for _ in range(3):  # the level heading follows the re-solved forearm
             fore = unit(arm['wrist'] - arm['elbow'])
             flat = np.r_[fore[:2], 0.0]
             if np.linalg.norm(flat) < 1e-6:
@@ -563,9 +631,9 @@ class HumanBody:
         S = self.active.upper()
         J, wrist, fore = self.J, arm['wrist'], unit(arm['wrist'] - arm['elbow'])
         rest = frame(J[f'{S}_Wrist'] - J[f'{S}_Elbow'], PALM_DOWN).T
-        rot = lambda aim: frame(aim, PALM_DOWN) @ rest              # T-pose (placed) -> posed world
+        rot = lambda aim: frame(aim, PALM_DOWN) @ rest  # T-pose (placed) -> posed world
         aim = unit(target - wrist)
-        if self.index_ray is not None:                               # correct for the finger's offset from the axis
+        if self.index_ray is not None:  # correct for the finger's offset from the axis
             k, tip = (q - J[f'{S}_Wrist'] for q in self.index_ray[self.active])
             for _ in range(6):
                 R = rot(aim)
@@ -591,7 +659,9 @@ class HumanBody:
         self.set_active(other)
         O = other.upper()
         f, o, dn = self.idle_palm_offset
-        palm = np.asarray(self.pose(self.J[f'{O}_Shoulder'] + self.R_yaw @ [-f, SIDE[other] * o, -dn])['idle_palm'], float)
+        palm = np.asarray(
+            self.pose(self.J[f'{O}_Shoulder'] + self.R_yaw @ [-f, SIDE[other] * o, -dn])['idle_palm'], float
+        )
         self.set_active(keep)
         return palm
 
@@ -603,7 +673,7 @@ class HumanBody:
         I3 expert took the clothes-adjusting distractor for a sweep (PIF §8.13 06/11). Hips / legs: out along the
         nearest slab-hull edge by depth + self_clearance (a hanging hand moves to the side of the thigh)."""
         seg, push = pose['segments'], {}
-        forward = seg['torso'][1] @ (self.R_yaw.T @ self.forward)        # the leaning torso's facing direction
+        forward = seg['torso'][1] @ (self.R_yaw.T @ self.forward)  # the leaning torso's facing direction
         for s in (self.active, self.idle):
             pts = []
             for part in ('forearm', 'hand'):
@@ -630,8 +700,16 @@ class HumanBody:
                 push[s] = best[1] * (best[0] + self.self_clearance)
         return push
 
-    def pose(self, palm, point_at=None, palm_up: float = 0.0, aim_blend: float = 1.0, idle_palm=None,
-             idle_palm_up: float = 0.0, rest_shift: dict | None = None) -> dict:
+    def pose(
+        self,
+        palm,
+        point_at=None,
+        palm_up: float = 0.0,
+        aim_blend: float = 1.0,
+        idle_palm=None,
+        idle_palm_up: float = 0.0,
+        rest_shift: dict | None = None,
+    ) -> dict:
         """Segment transforms {segment: (pivot position, rotation)} and proxy geometry for a palm target.
 
         With `point_at`, the active hand bends at the wrist so that its index finger ray points at that point (at
@@ -644,16 +722,19 @@ class HumanBody:
         palm = np.asarray(palm, float)
         J, spine = self.J, self.J['Spine1']
         theta, lean_to = self.lean_angle(palm), palm
-        if idle_palm is not None and self.lean_angle(idle_palm, self.idle) > theta:   # lean for the farther hand
+        if idle_palm is not None and self.lean_angle(idle_palm, self.idle) > theta:  # lean for the farther hand
             theta, lean_to = self.lean_angle(idle_palm, self.idle), np.asarray(idle_palm, float)
         if self.lean_rate is not None and self._lean_prev is not None:
             step = np.radians(self.lean_rate) * self.lean_dt
             theta = float(np.clip(theta, self._lean_prev - step, self._lean_prev + step))
         Rt = rotation(self._lean_axis(lean_to), theta)
         on_torso = lambda p: spine + Rt @ (np.asarray(p, float) - spine)
-        Ry = self.R_yaw               # mesh vertices are in T-pose axes: rest orientation = facing yaw
-        seg = {'pelvis': (J['Pelvis'].copy(), Ry), 'torso': (spine.copy(), Rt @ Ry),
-               'head': (on_torso(J['Neck']), Rt @ Ry @ rotation([0.0, -1.0, 0.0], self.head_pitch))}
+        Ry = self.R_yaw  # mesh vertices are in T-pose axes: rest orientation = facing yaw
+        seg = {
+            'pelvis': (J['Pelvis'].copy(), Ry),
+            'torso': (spine.copy(), Rt @ Ry),
+            'head': (on_torso(J['Neck']), Rt @ Ry @ rotation([0.0, -1.0, 0.0], self.head_pitch)),
+        }
         arms = {}
         for s in (self.active, self.idle):
             S = s.upper()
@@ -662,24 +743,26 @@ class HumanBody:
             up = palm_up if s == self.active else idle_palm_up
             if s == self.active or idle_palm is not None:
                 target, normal = (palm if s == self.active else np.asarray(idle_palm, float)), PALM_DOWN
-                if up > 0:                      # supination: the palm normal turns down -> medial -> up
+                if up > 0:  # supination: the palm normal turns down -> medial -> up
                     medial = -SIDE[s] * (self.R_yaw @ np.array([0.0, 1.0, 0.0]))
                     fore_normal = np.cos(np.pi * up) * PALM_DOWN + np.sin(np.pi * up) * medial
                     if s == self.active and self.hang_blend and self.hang_blend_palm_up and point_at is None:
                         f, o, dn = self.idle_palm_offset
                         hang = on_torso(J[f'{S}_Shoulder'] + self.R_yaw @ [-f, SIDE[s] * o, -dn])
                         w = float(np.clip(1.0 - np.linalg.norm(target - hang) / self.hang_blend, 0.0, 1.0))
-                        if w > 0.0:             # near its hanging rest: towards the hanging orientation, as below
+                        if w > 0.0:  # near its hanging rest: towards the hanging orientation, as below
                             hang_n = self.R_yaw @ np.array([0.0, -SIDE[s], 0.0])
                             fore_normal = unit((1.0 - w) * fore_normal + w * hang_n)
                             normal = unit((1.0 - w) * PALM_DOWN + w * hang_n)
-                elif (point_at is None and ((s == self.active and self.hang_blend) or
-                                                (s == self.idle and idle_palm is not None and self.idle_hang_blend))):
+                elif point_at is None and (
+                    (s == self.active and self.hang_blend)
+                    or (s == self.idle and idle_palm is not None and self.idle_hang_blend)
+                ):
                     blend = self.hang_blend if s == self.active else self.idle_hang_blend
                     f, o, dn = self.idle_palm_offset
                     hang = on_torso(J[f'{S}_Shoulder'] + self.R_yaw @ [-f, SIDE[s] * o, -dn])
                     w = float(np.clip(1.0 - np.linalg.norm(target - hang) / blend, 0.0, 1.0))
-                    if w > 0.0:                 # near its hanging rest: turn towards the hanging palm orientation
+                    if w > 0.0:  # near its hanging rest: turn towards the hanging palm orientation
                         n = (1.0 - w) * PALM_DOWN + w * (self.R_yaw @ np.array([0.0, -SIDE[s], 0.0]))
                         normal = n / np.linalg.norm(n)
             else:
@@ -699,11 +782,19 @@ class HumanBody:
         a = arms[self.active]
         if point_at is not None:
             seg[f'{self.active}_hand'] = (a['wrist'], self._aim_hand(a, np.asarray(point_at, float), aim_blend))
-        return dict(segments=seg, lean=theta, palm=a['palm'], reach_error=float(np.linalg.norm(a['palm'] - palm)),
-                    idle_palm=arms[self.idle]['palm'],
-                    idle_reach_error=0.0 if idle_palm is None else float(np.linalg.norm(arms[self.idle]['palm'] - idle_palm)),
-                    chest=on_torso(J['Spine3']),
-                    capsules={'upperarm': (a['shoulder'], a['elbow']), 'forearm': (a['elbow'], a['wrist']),
-                              'torso': (on_torso(J['Spine1']), on_torso(J['Neck']))},
-                    head=on_torso(J['Head'] + [0.0, 0.0, 0.06]),
-                    face=on_torso(J['Head'] + [0.0, 0.0, 0.05]) + Rt @ self.forward * 0.09)
+        return dict(
+            segments=seg,
+            lean=theta,
+            palm=a['palm'],
+            reach_error=float(np.linalg.norm(a['palm'] - palm)),
+            idle_palm=arms[self.idle]['palm'],
+            idle_reach_error=0.0 if idle_palm is None else float(np.linalg.norm(arms[self.idle]['palm'] - idle_palm)),
+            chest=on_torso(J['Spine3']),
+            capsules={
+                'upperarm': (a['shoulder'], a['elbow']),
+                'forearm': (a['elbow'], a['wrist']),
+                'torso': (on_torso(J['Spine1']), on_torso(J['Neck'])),
+            },
+            head=on_torso(J['Head'] + [0.0, 0.0, 0.06]),
+            face=on_torso(J['Head'] + [0.0, 0.0, 0.05]) + Rt @ self.forward * 0.09,
+        )

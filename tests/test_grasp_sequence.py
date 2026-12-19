@@ -1,4 +1,5 @@
 """Unit tests of the I3 grasp-sequence rule and of scenarios.i3.check with retry tolerance (31/QĐ-HL)."""
+
 import numpy as np
 import pytest
 
@@ -8,24 +9,27 @@ from intent_policy.scenarios import i3
 A, B, W = 'Rx', 'Lx', 'Ly'
 
 
-@pytest.mark.parametrize('variant,grasps,v1_ok,v2_ok', [
-    ('nominal', [B], True, True),
-    ('nominal', [B, B, B], False, True),          # retry of the target
-    ('nominal', [W], False, False),
-    ('nominal', [W, B], False, False),            # another object is not a retry
-    ('nominal', [B, W], False, False),
-    ('nominal', [], False, False),
-    ('switch_before_commit', [B, B], False, True),
-    ('switch_before_commit', [A, B], False, False),   # A must not be grasped
-    ('switch_before_commit', [A, A, B], False, False),
-    ('switch_after_commit', [A, B], True, True),
-    ('switch_after_commit', [B], True, True),
-    ('switch_after_commit', [A, A, B, B], False, True),
-    ('switch_after_commit', [B, B], False, True),
-    ('switch_after_commit', [B, A], False, False),
-    ('switch_after_commit', [A], False, False),
-    ('switch_after_commit', [A, B, A], False, False),  # A again after B is not a retry
-])
+@pytest.mark.parametrize(
+    'variant,grasps,v1_ok,v2_ok',
+    [
+        ('nominal', [B], True, True),
+        ('nominal', [B, B, B], False, True),  # retry of the target
+        ('nominal', [W], False, False),
+        ('nominal', [W, B], False, False),  # another object is not a retry
+        ('nominal', [B, W], False, False),
+        ('nominal', [], False, False),
+        ('switch_before_commit', [B, B], False, True),
+        ('switch_before_commit', [A, B], False, False),  # A must not be grasped
+        ('switch_before_commit', [A, A, B], False, False),
+        ('switch_after_commit', [A, B], True, True),
+        ('switch_after_commit', [B], True, True),
+        ('switch_after_commit', [A, A, B, B], False, True),
+        ('switch_after_commit', [B, B], False, True),
+        ('switch_after_commit', [B, A], False, False),
+        ('switch_after_commit', [A], False, False),
+        ('switch_after_commit', [A, B, A], False, False),  # A again after B is not a retry
+    ],
+)
 def test_sequence_rule(variant, grasps, v1_ok, v2_ok):
     tgt = B if variant != 'nominal' else B
     assert (sequence_reason(variant, grasps, A, tgt, retry_ok=False) is None) == v1_ok
@@ -38,7 +42,9 @@ def test_collapse():
 
 
 def test_v1_wording_unchanged():
-    assert sequence_reason('switch_before_commit', [A, B], A, B) == "grasp sequence ['Rx', 'Lx'] (A must not be grasped)"
+    assert (
+        sequence_reason('switch_before_commit', [A, B], A, B) == "grasp sequence ['Rx', 'Lx'] (A must not be grasped)"
+    )
     assert sequence_reason('nominal', [W], A, B) == "grasp sequence ['Ly']"
     assert sequence_reason('switch_after_commit', [W], A, B) == "grasp sequence ['Ly'] (A then B, or only B, expected)"
 
@@ -79,8 +85,8 @@ def test_check_retry_still_requires_unmoved_cakes():
 
 
 def test_check_default_is_retry_evaluator():
-    fin, init = _scene()                                                    # 27/QĐ-KT #10 (12/12): configs default true
+    fin, init = _scene()  # 27/QĐ-KT #10 (12/12): configs default true
     assert i3.check(FakeEp(fin, init, [B, B]), INFO)[0]
-    assert not i3.check(FakeEp(fin, init, [B, B]), INFO, retry_ok=False)[0]   # thesis numbers (old evaluator)
+    assert not i3.check(FakeEp(fin, init, [B, B]), INFO, retry_ok=False)[0]  # thesis numbers (old evaluator)
     assert i3.check(FakeEp(fin, init, [B]), INFO)[0]
     assert i3.check(FakeEp(fin, init, [B, B]), INFO, retry_ok=True)[0]

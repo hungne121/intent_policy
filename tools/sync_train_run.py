@@ -1,4 +1,5 @@
 """Upload a consistent snapshot including resumable optimizer state; read back the commit."""
+
 import argparse
 import hashlib
 import json
@@ -6,7 +7,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from tools.train_checkpoint_io import stage_run, sha256
+from tools.train_checkpoint_io import sha256, stage_run
 
 
 def main():
@@ -16,6 +17,7 @@ def main():
     p.add_argument('--final', action='store_true')
     a = p.parse_args()
     from huggingface_hub import HfApi
+
     api = HfApi(token=os.environ.get('HF_TOKEN'))
     api.create_repo(a.repo, repo_type='model', private=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='train-backup-') as tmp:
@@ -23,13 +25,18 @@ def main():
         steps = stage_run(a.run, stage, a.final)
         if not steps:
             raise RuntimeError('no complete resumable checkpoint; refusing to report backup success')
-        expected = set(os.environ.get('MODELS', 'M0 M1-noH M1').split())      # the launcher's MODELS (M* run: M-star only)
+        expected = set(os.environ.get('MODELS', 'M0 M1-noH M1').split())  # the launcher's MODELS (M* run: M-star only)
         if a.final and set(steps) != expected:
             raise RuntimeError(f'final backup requires the models {sorted(expected)}, got {sorted(steps)}')
         hashes = {str(f.relative_to(stage)): sha256(f) for f in stage.rglob('*') if f.is_file()}
         (stage / 'backup_manifest.json').write_text(json.dumps(dict(steps=steps, sha256=hashes), indent=2))
-        commit = api.upload_folder(repo_id=a.repo, repo_type='model', folder_path=stage,
-                                   path_in_repo=a.run.name, commit_message=f'{a.run.name} resume {steps}')
+        commit = api.upload_folder(
+            repo_id=a.repo,
+            repo_type='model',
+            folder_path=stage,
+            path_in_repo=a.run.name,
+            commit_message=f'{a.run.name} resume {steps}',
+        )
         info = api.model_info(a.repo, revision=commit.oid, files_metadata=True)
         files = {f.rfilename: f for f in info.siblings}
         for rel, digest in hashes.items():

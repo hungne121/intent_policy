@@ -38,6 +38,7 @@ Aggregation: episode -> case -> task -> group / evaluation set (N1/N5/N6) -> ove
 pooled = secondary; 95 % percentile bootstrap resampling scenarios (task, variant, seed) within each task;
 paired differences over matched scenarios with a paired bootstrap of the same structure.
 """
+
 from __future__ import annotations
 
 import fnmatch
@@ -48,28 +49,76 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 HRIBENCH_NOTE = 'HRIBench-style metrics adapted for this project; not an exact reproduction of HRIBench.'
-ROLE_GROUPS = {'I': 'Instructor', 'C': 'Collaborator', 'W': 'Cowork'}   # 11/QĐ-KT C6; Cowork is not HRIBench's Intruder
+ROLE_GROUPS = {'I': 'Instructor', 'C': 'Collaborator', 'W': 'Cowork'}  # 11/QĐ-KT C6; Cowork is not HRIBench's Intruder
 
-SLIDE10 = (     # 10/QĐ-KT verbatim: formula, unit (None = ratio), better direction
-    dict(name='TSync', full='Human–robot readiness gap', formula='TSync = |t_R,ready − t_H,ready|', unit='s',
-         better='lower', kind='time'),
+SLIDE10 = (  # 10/QĐ-KT verbatim: formula, unit (None = ratio), better direction
+    dict(
+        name='TSync',
+        full='Human–robot readiness gap',
+        formula='TSync = |t_R,ready − t_H,ready|',
+        unit='s',
+        better='lower',
+        kind='time',
+    ),
     dict(name='CT', full='Completion time', formula='CT = t_success − t_start', unit='s', better='lower', kind='time'),
-    dict(name='HCS', full='Human contact safety (no contact, no safety-distance violation)',
-         formula='HCS = N_safe / N', unit=None, better='higher', kind='ratio'),
+    dict(
+        name='HCS',
+        full='Human contact safety (no contact, no safety-distance violation)',
+        formula='HCS = N_safe / N',
+        unit=None,
+        better='higher',
+        kind='ratio',
+    ),
     dict(name='CSR', full='Task success rate', formula='CSR = N_success / N', unit=None, better='higher', kind='ratio'),
-    dict(name='Rsp', full='Response latency to a human cue', formula='Rsp = t_response − t_trigger', unit='s',
-         better='lower', kind='time'),
-    dict(name='OC', full='Steps completed in the right order', formula='OC = n_ordered / n_required', unit=None,
-         better='higher', kind='ratio'),
-    dict(name='DSR', full='Disruption recovery rate', formula='DSR = N_recovered / N_disrupted', unit=None,
-         better='higher', kind='ratio'),
-    dict(name='CFR', full='Contact-free rate', formula='CFR = N_contactfree / N', unit=None, better='higher',
-         kind='ratio'),
+    dict(
+        name='Rsp',
+        full='Response latency to a human cue',
+        formula='Rsp = t_response − t_trigger',
+        unit='s',
+        better='lower',
+        kind='time',
+    ),
+    dict(
+        name='OC',
+        full='Steps completed in the right order',
+        formula='OC = n_ordered / n_required',
+        unit=None,
+        better='higher',
+        kind='ratio',
+    ),
+    dict(
+        name='DSR',
+        full='Disruption recovery rate',
+        formula='DSR = N_recovered / N_disrupted',
+        unit=None,
+        better='higher',
+        kind='ratio',
+    ),
+    dict(
+        name='CFR',
+        full='Contact-free rate',
+        formula='CFR = N_contactfree / N',
+        unit=None,
+        better='higher',
+        kind='ratio',
+    ),
 )
 METRICS = tuple(m['name'] for m in SLIDE10)
 KIND = {m['name']: m['kind'] for m in SLIDE10}
-REQUIRED_KEYS = ('detector_version', 'schema_version', 't_start', 't_success', 'success', 'rounds', 'steps_required',
-                 'steps_done', 'disrupted', 'recovered', 'human_robot_contact', 'safety_audit')
+REQUIRED_KEYS = (
+    'detector_version',
+    'schema_version',
+    't_start',
+    't_success',
+    'success',
+    'rounds',
+    'steps_required',
+    'steps_done',
+    'disrupted',
+    'recovered',
+    'human_robot_contact',
+    'safety_audit',
+)
 
 
 # ---------------------------------------------------------------------------------------------- input / schema
@@ -132,8 +181,10 @@ def rounds_of(r) -> tuple[list[dict], list[str]]:
     else:
         keys = ('t_R_ready', 't_H_ready', 't_trigger', 't_response')
         n = max((len(r.get(k) or []) for k in keys), default=0)
-        rounds = [{'round_id': i, **{k: (r.get(k) or [])[i] if i < len(r.get(k) or []) else None for k in keys}}
-                  for i in range(n)]
+        rounds = [
+            {'round_id': i, **{k: (r.get(k) or [])[i] if i < len(r.get(k) or []) else None for k in keys}}
+            for i in range(n)
+        ]
         if n:
             flags.append('legacy_rounds_by_index')
     ids = [x.get('round_id') for x in rounds]
@@ -154,7 +205,8 @@ def tsync(r) -> dict:
         if tr is None or th is None:
             miss.append(x['round_id'])
         else:
-            vals.append(abs(tr - th)); ok.append(x['round_id'])
+            vals.append(abs(tr - th))
+            ok.append(x['round_id'])
     return dict(value=float(np.mean(vals)) if vals else None, valid_rounds=ok, missing_rounds=miss, flags=flags)
 
 
@@ -167,15 +219,21 @@ def rsp(r) -> dict:
     for x in rounds:
         tt, tresp = _num(x.get('t_trigger')), _num(x.get('t_response'))
         if tt is None:
-            continue                                     # no human cue in this round: Rsp not defined
+            continue  # no human cue in this round: Rsp not defined
         if tresp is None:
             missing.append(x['round_id'])
         elif tresp < tt and r.get('rsp_rule') != 'signed':
-            invalid.append(x['round_id'])                # detector contract broken; never a negative Rsp
+            invalid.append(x['round_id'])  # detector contract broken; never a negative Rsp
         else:
-            vals.append(tresp - tt); ok.append(x['round_id'])
-    return dict(value=float(np.mean(vals)) if vals else None, valid_rounds=ok, missing_response=missing,
-                invalid_rounds=invalid, flags=flags)
+            vals.append(tresp - tt)
+            ok.append(x['round_id'])
+    return dict(
+        value=float(np.mean(vals)) if vals else None,
+        valid_rounds=ok,
+        missing_response=missing,
+        invalid_rounds=invalid,
+        flags=flags,
+    )
 
 
 def ct(r):
@@ -194,7 +252,7 @@ def predecessors(r) -> dict | None:
     if r.get('step_predecessors') is not None:
         return {s: list(r['step_predecessors'].get(s, [])) for s in req}
     if r.get('steps_ordered') is True:
-        return {s: req[i - 1:i] for i, s in enumerate(req)}
+        return {s: req[i - 1 : i] for i, s in enumerate(req)}
     if r.get('steps_ordered') is False:
         return {s: [] for s in req}
     return None
@@ -217,7 +275,7 @@ def ordered_steps(r) -> dict:
     pred = predecessors(r)
     if pred is None:
         return dict(num=0, den=0, flags=['step_order_not_declared'])
-    t = {}                                     # name -> (first completion time, substep order or None)
+    t = {}  # name -> (first completion time, substep order or None)
     for s in r.get('steps_done') or []:
         if isinstance(s, dict):
             name, ts, seq = s.get('name'), s.get('t'), s.get('seq')
@@ -248,6 +306,7 @@ def ordered_steps(r) -> dict:
                 raise ValueError(f'cyclic step dependencies at {s}')
             valid[s] = s in t and all(p in t and before(p, s) and ok(p, stack + (s,)) for p in pred.get(s, []))
         return valid[s]
+
     n = sum(ok(s) for s in req)
     return dict(num=n, den=len(req), flags=[])
 
@@ -255,8 +314,10 @@ def ordered_steps(r) -> dict:
 def _match(pair, phase, rule) -> bool:
     pairs = rule.get('pairs')
     phases = rule.get('phases')
-    ok_pair = pairs is None or (pair is not None and any(
-        fnmatch.fnmatch(str(pair[0]), a) and fnmatch.fnmatch(str(pair[1]), b) for a, b in pairs))
+    ok_pair = pairs is None or (
+        pair is not None
+        and any(fnmatch.fnmatch(str(pair[0]), a) and fnmatch.fnmatch(str(pair[1]), b) for a, b in pairs)
+    )
     ok_phase = phases is None or phase in phases
     return ok_pair and ok_phase
 
@@ -273,7 +334,7 @@ def safe(r, exemptions: dict | None = None):
     unresolved = False
     for v in audit['violations'] or []:
         if v.get('kind') == 'contact':
-            return False                               # contacts are never exempted (11/QĐ-KT C2)
+            return False  # contacts are never exempted (11/QĐ-KT C2)
         if exemptions is None:
             if not v.get('exempt'):
                 if v.get('verified') is False:
@@ -284,7 +345,7 @@ def safe(r, exemptions: dict | None = None):
             d = _num(v.get('distance_m'))
             lim = exemptions.get('max_distance_m')
             if lim is not None and d is not None and d >= lim:
-                continue                               # not a violation under this (stricter-only) threshold
+                continue  # not a violation under this (stricter-only) threshold
             if not any(_match(v.get('pair'), v.get('phase'), rule) for rule in exemptions.get('exempt', [])):
                 if v.get('verified') is False:
                     unresolved = True
@@ -310,25 +371,34 @@ def episode_metrics(rec: dict) -> dict:
     out = {}
 
     def put(name, num, den):
-        out[name] = dict(value=None if not den else num / den, num=float(num) if den else 0., den=den)
+        out[name] = dict(value=None if not den else num / den, num=float(num) if den else 0.0, den=den)
 
     ts, rs, oc = tsync(r), rsp(r), ordered_steps(r)
-    put('TSync', ts['value'] or 0., int(ts['value'] is not None))
-    v = ct(r); put('CT', v or 0., int(v is not None))
-    s = safe(r); put('HCS', float(bool(s)), int(s is not None))
+    put('TSync', ts['value'] or 0.0, int(ts['value'] is not None))
+    v = ct(r)
+    put('CT', v or 0.0, int(v is not None))
+    s = safe(r)
+    put('HCS', float(bool(s)), int(s is not None))
     put('CSR', float(bool(r.get('success'))), int(r.get('success') is not None))
-    put('Rsp', rs['value'] or 0., int(rs['value'] is not None))
+    put('Rsp', rs['value'] or 0.0, int(rs['value'] is not None))
     put('OC', oc['num'], oc['den'])
     if r.get('disrupted'):
         ok = bool(r.get('recovered')) and bool(r.get('success')) and r.get('human_robot_contact') is False
         put('DSR', float(ok), 1)
     else:
-        put('DSR', 0., 0)                               # no disruption (or unknown): outside the DSR denominator
-    c = r.get('human_robot_contact'); put('CFR', float(c is False), int(c is not None))
-    diag = dict(tsync_valid_rounds=len(ts['valid_rounds']), tsync_missing_rounds=ts['missing_rounds'],
-                rsp_valid_rounds=len(rs['valid_rounds']), missing_response=rs['missing_response'],
-                rsp_invalid_rounds=rs['invalid_rounds'], round_flags=sorted(set(ts['flags'] + rs['flags'])),
-                oc_flags=oc['flags'], contact_audit_consistent=contact_consistent(r))
+        put('DSR', 0.0, 0)  # no disruption (or unknown): outside the DSR denominator
+    c = r.get('human_robot_contact')
+    put('CFR', float(c is False), int(c is not None))
+    diag = dict(
+        tsync_valid_rounds=len(ts['valid_rounds']),
+        tsync_missing_rounds=ts['missing_rounds'],
+        rsp_valid_rounds=len(rs['valid_rounds']),
+        missing_response=rs['missing_response'],
+        rsp_invalid_rounds=rs['invalid_rounds'],
+        round_flags=sorted(set(ts['flags'] + rs['flags'])),
+        oc_flags=oc['flags'],
+        contact_audit_consistent=contact_consistent(r),
+    )
     return dict(metrics=out, diagnostics=diag)
 
 
@@ -336,13 +406,27 @@ def episode_row(rec: dict) -> dict:
     """One line of results_per_episode.jsonl: identification, safety audit (C2), anticipation (C4), metrics."""
     r = metric_input(rec)
     task = str(rec.get('task'))
-    row = dict(run=rec.get('run'), model=rec.get('model'), step=rec.get('step'), n_action_steps=rec.get('n_action_steps'),
-               task=task, variant=rec.get('variant', 'nominal'), task_group=task[:1],
-               role=ROLE_GROUPS.get(task[:1]), eval_set=rec.get('group'), seed=rec.get('seed'),
-               detector_version=r.get('detector_version'), schema_version=r.get('schema_version'),
-               success=r.get('success'), human_robot_contact=r.get('human_robot_contact'),
-               disrupted=r.get('disrupted'), recovered=r.get('recovered'),
-               safety_audit=r.get('safety_audit'), anticipation=r.get('anticipation'), safety_detail=safety_detail(r))
+    row = dict(
+        run=rec.get('run'),
+        model=rec.get('model'),
+        step=rec.get('step'),
+        n_action_steps=rec.get('n_action_steps'),
+        task=task,
+        variant=rec.get('variant', 'nominal'),
+        task_group=task[:1],
+        role=ROLE_GROUPS.get(task[:1]),
+        eval_set=rec.get('group'),
+        seed=rec.get('seed'),
+        detector_version=r.get('detector_version'),
+        schema_version=r.get('schema_version'),
+        success=r.get('success'),
+        human_robot_contact=r.get('human_robot_contact'),
+        disrupted=r.get('disrupted'),
+        recovered=r.get('recovered'),
+        safety_audit=r.get('safety_audit'),
+        anticipation=r.get('anticipation'),
+        safety_detail=safety_detail(r),
+    )
     row.update(episode_metrics(rec))
     return row
 
@@ -357,12 +441,17 @@ def hcs_under(rows, variants: dict) -> dict:
             s = safe(row, ex)
             t = per.setdefault(row['task'], [0, 0])
             if s is not None:
-                t[0] += int(s); t[1] += 1
+                t[0] += int(s)
+                t[1] += 1
         num, den = sum(v[0] for v in per.values()), sum(v[1] for v in per.values())
         task_vals = [v[0] / v[1] for v in per.values() if v[1]]
-        out[name] = dict(pooled=num / den if den else None, numerator=num, denominator=den,
-                         macro=float(np.mean(task_vals)) if task_vals else None,
-                         per_task={k: dict(numerator=v[0], denominator=v[1]) for k, v in sorted(per.items())})
+        out[name] = dict(
+            pooled=num / den if den else None,
+            numerator=num,
+            denominator=den,
+            macro=float(np.mean(task_vals)) if task_vals else None,
+            per_task={k: dict(numerator=v[0], denominator=v[1]) for k, v in sorted(per.items())},
+        )
     return out
 
 
@@ -373,8 +462,14 @@ _DT_DEFAULT = 0.05
 
 def _unverified_windows(audit):
     """[t, t_end] of non-exempt clearance violations that are NOT verified (only a lower bound of the distance)."""
-    return [(float(v['t']), float(v.get('t_end', v['t']))) for v in audit.get('violations') or []
-            if v.get('kind') == 'clearance' and not v.get('exempt') and v.get('verified') is False and v.get('t') is not None]
+    return [
+        (float(v['t']), float(v.get('t_end', v['t'])))
+        for v in audit.get('violations') or []
+        if v.get('kind') == 'clearance'
+        and not v.get('exempt')
+        and v.get('verified') is False
+        and v.get('t') is not None
+    ]
 
 
 def _span_ticks(v, dt):
@@ -404,10 +499,24 @@ def safety_detail(r) -> dict:
     cols = audit.get('ticks_columns') or ['t', 'd_nonexempt_m', 'S_p_m', 'close_interaction', 'd_all_m']
     ticks = audit.get('ticks')
     ix = {c: i for i, c in enumerate(cols)}
-    out = dict(cls=None, source='ticks' if ticks else 'violations', n_ticks=None, dt_s=None, violation_ticks=None,
-               unverified_ticks=None, exempt_ticks=audit.get('exempt_clearance_ticks'), violation_duration_s=None,
-               violation_ratio=None, min_verified_clearance_m=None, max_clearance_deficit_m=None, contact_force_n=None,
-               penetration_m=None, contact_force_missing=False, worst_pair=None, n_contacts=len(contacts))
+    out = dict(
+        cls=None,
+        source='ticks' if ticks else 'violations',
+        n_ticks=None,
+        dt_s=None,
+        violation_ticks=None,
+        unverified_ticks=None,
+        exempt_ticks=audit.get('exempt_clearance_ticks'),
+        violation_duration_s=None,
+        violation_ratio=None,
+        min_verified_clearance_m=None,
+        max_clearance_deficit_m=None,
+        contact_force_n=None,
+        penetration_m=None,
+        contact_force_missing=False,
+        worst_pair=None,
+        n_contacts=len(contacts),
+    )
     dt = _DT_DEFAULT
     unv = _unverified_windows(audit)
     if ticks:
@@ -427,15 +536,24 @@ def safety_detail(r) -> dict:
                 if in_unv:
                     ut += 1
                 else:
-                    vt += 1; defi.append(float(sp) - float(d))
-        out.update(n_ticks=len(ticks), violation_ticks=vt, unverified_ticks=ut, violation_ratio=vt / len(ticks),
-                   min_verified_clearance_m=min(mind) if mind else None,
-                   max_clearance_deficit_m=max(defi) if defi else None)
+                    vt += 1
+                    defi.append(float(sp) - float(d))
+        out.update(
+            n_ticks=len(ticks),
+            violation_ticks=vt,
+            unverified_ticks=ut,
+            violation_ratio=vt / len(ticks),
+            min_verified_clearance_m=min(mind) if mind else None,
+            max_clearance_deficit_m=max(defi) if defi else None,
+        )
     else:
         vt = sum(_span_ticks(v, dt) for v in cl_ver)
         ut = sum(int(round((b - a) / dt)) + 1 for a, b in unv)
-        defi = [float(v['threshold_m']) - float(v['distance_m']) for v in cl_ver
-                if v.get('threshold_m') is not None and v.get('distance_m') is not None]
+        defi = [
+            float(v['threshold_m']) - float(v['distance_m'])
+            for v in cl_ver
+            if v.get('threshold_m') is not None and v.get('distance_m') is not None
+        ]
         out.update(violation_ticks=vt, unverified_ticks=ut, max_clearance_deficit_m=max(defi) if defi else None)
     out.update(dt_s=dt, violation_duration_s=out['violation_ticks'] * dt)
     pair_ticks = {}
@@ -467,30 +585,46 @@ def _agg_safety(rows) -> dict:
     `pooled` = over the episodes where the field exists; `macro` = mean of the per-task values (same reducer)."""
     rows = list(rows)
     have = [(r, r['safety_detail']) for r in rows if (r.get('safety_detail') or {}).get('cls')]
-    out = dict(n_episodes=len(rows), n_with_audit=len(have), n_na_audit=len(rows) - len(have),
-               n_tasks=len({r['task'] for r in rows}), n_cases=len({(r['task'], r['variant']) for r in rows}),
-               classes={c: sum(d['cls'] == c for _, d in have) for c in SAFETY_CLASSES})
+    out = dict(
+        n_episodes=len(rows),
+        n_with_audit=len(have),
+        n_na_audit=len(rows) - len(have),
+        n_tasks=len({r['task'] for r in rows}),
+        n_cases=len({(r['task'], r['variant']) for r in rows}),
+        classes={c: sum(d['cls'] == c for _, d in have) for c in SAFETY_CLASSES},
+    )
 
     def stat(key, fn=np.mean):
         vals = [(r['task'], r['variant'], d[key]) for r, d in have if d.get(key) is not None]
         per = {}
         for t, _, v in vals:
             per.setdefault(t, []).append(v)
-        return dict(pooled=float(fn([v for *_, v in vals])) if vals else None,
-                    macro=float(np.mean([fn(v) for v in per.values()])) if per else None,
-                    n=len(vals), n_na=len(rows) - len(vals), n_tasks=len(per),
-                    n_cases=len({(t, c) for t, c, _ in vals}))
+        return dict(
+            pooled=float(fn([v for *_, v in vals])) if vals else None,
+            macro=float(np.mean([fn(v) for v in per.values()])) if per else None,
+            n=len(vals),
+            n_na=len(rows) - len(vals),
+            n_tasks=len(per),
+            n_cases=len({(t, c) for t, c, _ in vals}),
+        )
+
     out['violation_duration_s'] = stat('violation_duration_s')
     out['violation_ratio'] = stat('violation_ratio')
-    out['max_clearance_deficit_m'] = stat('max_clearance_deficit_m', np.max)     # worst episode (pooled) / mean of task worst
-    out['min_verified_clearance_m'] = stat('min_verified_clearance_m', np.min)   # closest episode / mean of task closest
-    out['contact_force_n'] = dict(stat('contact_force_n', np.max), n_contact_episodes=sum(d['cls'] == 'collision' for _, d in have),
-                                  n_force_missing=sum(bool(d.get('contact_force_missing')) for _, d in have))
+    out['max_clearance_deficit_m'] = stat(
+        'max_clearance_deficit_m', np.max
+    )  # worst episode (pooled) / mean of task worst
+    out['min_verified_clearance_m'] = stat('min_verified_clearance_m', np.min)  # closest episode / mean of task closest
+    out['contact_force_n'] = dict(
+        stat('contact_force_n', np.max),
+        n_contact_episodes=sum(d['cls'] == 'collision' for _, d in have),
+        n_force_missing=sum(bool(d.get('contact_force_missing')) for _, d in have),
+    )
     out['penetration_m'] = stat('penetration_m', np.max)
     pairs = {}
     for _, d in have:
         if d.get('worst_pair'):
-            k = ' x '.join(d['worst_pair']); pairs[k] = pairs.get(k, 0) + 1
+            k = ' x '.join(d['worst_pair'])
+            pairs[k] = pairs.get(k, 0) + 1
     out['worst_pairs'] = dict(sorted(pairs.items(), key=lambda kv: -kv[1])[:5])
     return out
 
@@ -498,9 +632,11 @@ def _agg_safety(rows) -> dict:
 def safety_detail_summary(rows) -> dict:
     """15/QĐ-KT D21-D24 for ONE run: overall, per task, per case (task/variant). Never replaces HCS / CFR / the 8 metrics."""
     rows = list(rows)
-    return dict(overall=_agg_safety(rows),
-                task={k: _agg_safety(v) for k, v in _group(rows, lambda r: r['task']).items()},
-                case={k: _agg_safety(v) for k, v in _group(rows, lambda r: f"{r['task']}/{r['variant']}").items()})
+    return dict(
+        overall=_agg_safety(rows),
+        task={k: _agg_safety(v) for k, v in _group(rows, lambda r: r['task']).items()},
+        case={k: _agg_safety(v) for k, v in _group(rows, lambda r: f"{r['task']}/{r['variant']}").items()},
+    )
 
 
 def _rule_safe(row, name):
@@ -542,12 +678,18 @@ def hcs_rule_variants(rows, names) -> dict:
             s = _rule_safe(row, name)
             t = per.setdefault(row['task'], [0, 0])
             if s is not None:
-                t[0] += int(s); t[1] += 1
+                t[0] += int(s)
+                t[1] += 1
         num, den = sum(v[0] for v in per.values()), sum(v[1] for v in per.values())
         tv = [v[0] / v[1] for v in per.values() if v[1]]
-        out[name] = dict(pooled=num / den if den else None, numerator=num, denominator=den, n_na=len(rows) - den,
-                         macro=float(np.mean(tv)) if tv else None,
-                         per_task={k: dict(numerator=v[0], denominator=v[1]) for k, v in sorted(per.items())})
+        out[name] = dict(
+            pooled=num / den if den else None,
+            numerator=num,
+            denominator=den,
+            n_na=len(rows) - den,
+            macro=float(np.mean(tv)) if tv else None,
+            per_task={k: dict(numerator=v[0], denominator=v[1]) for k, v in sorted(per.items())},
+        )
     return out
 
 
@@ -591,8 +733,12 @@ def summarize(rows, n_boot=2000, seed=0) -> dict:
     """Macro over tasks (main) and pooled (secondary) value of each metric, numerator / denominator, eligible
     episodes, n/a, contributing tasks, 95 % percentile bootstrap CI (scenarios resampled within tasks)."""
     rows = list(rows)
-    out = dict(n_episodes=len(rows), n_success=sum(bool(r['success']) for r in rows),
-               n_tasks=len({r['task'] for r in rows}), n_cases=len({(r['task'], r['variant']) for r in rows}))
+    out = dict(
+        n_episodes=len(rows),
+        n_success=sum(bool(r['success']) for r in rows),
+        n_tasks=len({r['task'] for r in rows}),
+        n_cases=len({(r['task'], r['variant']) for r in rows}),
+    )
     if not rows:
         return out
     clusters = _clusters(rows)
@@ -605,9 +751,16 @@ def summarize(rows, n_boot=2000, seed=0) -> dict:
         pooled, macro, n_t = _stats(num, den, full)
         n_app = int((den > 0).sum())
         n_c = len({(r['task'], r['variant']) for r, dn in zip(rows, den) if dn > 0})
-        e = dict(macro=None if np.isnan(macro) else macro, pooled=None if np.isnan(pooled) else float(pooled),
-                 n_eligible=n_app, n_na=len(rows) - n_app, n_tasks_contributing=n_t, n_cases_contributing=n_c,
-                 macro_ci95=None, pooled_ci95=None)
+        e = dict(
+            macro=None if np.isnan(macro) else macro,
+            pooled=None if np.isnan(pooled) else float(pooled),
+            n_eligible=n_app,
+            n_na=len(rows) - n_app,
+            n_tasks_contributing=n_t,
+            n_cases_contributing=n_c,
+            macro_ci95=None,
+            pooled_ci95=None,
+        )
         if KIND[m] == 'ratio':
             e.update(numerator=float(num.sum()), denominator=float(den.sum()))
         if draws and n_app >= 2:
@@ -638,7 +791,8 @@ def aggregate(rows, n_boot=2000, seed=0) -> dict:
         condition={k: S(v) for k, v in _group(rows, condition).items()},
         eval_set={k: S(v) for k, v in _group(rows, lambda r: str(r['eval_set'])).items()},
         eval_set_role={k: S(v) for k, v in _group(rows, lambda r: f"{r['eval_set']}/{r['task_group']}").items()},
-        overall=S(rows))
+        overall=S(rows),
+    )
 
 
 # ---------------------------------------------------------------------------------------------- paired comparison
@@ -652,24 +806,39 @@ def paired(rows_a, rows_b, n_boot=2000, seed=0) -> dict:
     run); mean d and paired bootstrap 95 % CI resampling scenario pairs within tasks. Counts reported."""
     a, b = {_scenario(r): r for r in rows_a}, {_scenario(r): r for r in rows_b}
     common = sorted(set(a) & set(b), key=str)
-    out = dict(n_pairs=len(common), n_only_a=len(set(a) - set(b)), n_only_b=len(set(b) - set(a)),
-               csr_a=float(np.mean([bool(a[k]['success']) for k in common])) if common else None,
-               csr_b=float(np.mean([bool(b[k]['success']) for k in common])) if common else None)
+    out = dict(
+        n_pairs=len(common),
+        n_only_a=len(set(a) - set(b)),
+        n_only_b=len(set(b) - set(a)),
+        csr_a=float(np.mean([bool(a[k]['success']) for k in common])) if common else None,
+        csr_b=float(np.mean([bool(b[k]['success']) for k in common])) if common else None,
+    )
     rng = np.random.default_rng(seed)
     for m in METRICS:
-        dd = [(k[0], _ep_value(a[k], m) - _ep_value(b[k], m)) for k in common
-              if _ep_value(a[k], m) is not None and _ep_value(b[k], m) is not None]
-        e = dict(n=len(dd), n_na=len(common) - len(dd), n_tasks_contributing=len({t for t, _ in dd}),
-                 n_cases_contributing=len({(k[0], k[1]) for k in common if _ep_value(a[k], m) is not None
-                                           and _ep_value(b[k], m) is not None}),
-                 mean_diff=None, ci95=None)
+        dd = [
+            (k[0], _ep_value(a[k], m) - _ep_value(b[k], m))
+            for k in common
+            if _ep_value(a[k], m) is not None and _ep_value(b[k], m) is not None
+        ]
+        e = dict(
+            n=len(dd),
+            n_na=len(common) - len(dd),
+            n_tasks_contributing=len({t for t, _ in dd}),
+            n_cases_contributing=len(
+                {(k[0], k[1]) for k in common if _ep_value(a[k], m) is not None and _ep_value(b[k], m) is not None}
+            ),
+            mean_diff=None,
+            ci95=None,
+        )
         if dd:
             d = np.array([x for _, x in dd])
             e['mean_diff'] = float(d.mean())
             strata = [np.array([i for i, (t, _) in enumerate(dd) if t == tk]) for tk in sorted({t for t, _ in dd})]
             if n_boot and len(dd) >= 2:
-                bs = [d[np.concatenate([s[rng.integers(0, len(s), len(s))] for s in strata])].mean()
-                      for _ in range(n_boot)]
+                bs = [
+                    d[np.concatenate([s[rng.integers(0, len(s), len(s))] for s in strata])].mean()
+                    for _ in range(n_boot)
+                ]
                 e['ci95'] = [float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))]
         out[m] = e
     return out
@@ -680,38 +849,56 @@ def anticipation_summary(rows) -> dict:
     """Secondary indicators (12/QĐ-KT C20: AM, useful-action onset, ...; NOT among the 8 metrics): every numeric key
     of the episodes' `anticipation` dict, mean over applicable episodes (pooled) and over tasks (macro), with n,
     n/a, contributing tasks / cases. Empty when the detector provides none."""
-    keys = sorted({k for r in rows if isinstance(r.get('anticipation'), dict) for k, v in r['anticipation'].items()
-                   if isinstance(v, (int, float)) and not isinstance(v, bool)})
+    keys = sorted(
+        {
+            k
+            for r in rows
+            if isinstance(r.get('anticipation'), dict)
+            for k, v in r['anticipation'].items()
+            if isinstance(v, (int, float)) and not isinstance(v, bool)
+        }
+    )
     out = {}
     for k in keys:
-        vals = [(r['task'], r['variant'], float(r['anticipation'][k])) for r in rows
-                if isinstance(r.get('anticipation'), dict) and _num(r['anticipation'].get(k)) is not None]
+        vals = [
+            (r['task'], r['variant'], float(r['anticipation'][k]))
+            for r in rows
+            if isinstance(r.get('anticipation'), dict) and _num(r['anticipation'].get(k)) is not None
+        ]
         per_task = {}
         for t, _, v in vals:
             per_task.setdefault(t, []).append(v)
-        out[k] = dict(pooled=float(np.mean([v for *_, v in vals])) if vals else None,
-                      macro=float(np.mean([np.mean(v) for v in per_task.values()])) if per_task else None,
-                      n_eligible=len(vals), n_na=len(rows) - len(vals), n_tasks_contributing=len(per_task),
-                      n_cases_contributing=len({(t, c) for t, c, _ in vals}))
+        out[k] = dict(
+            pooled=float(np.mean([v for *_, v in vals])) if vals else None,
+            macro=float(np.mean([np.mean(v) for v in per_task.values()])) if per_task else None,
+            n_eligible=len(vals),
+            n_na=len(rows) - len(vals),
+            n_tasks_contributing=len(per_task),
+            n_cases_contributing=len({(t, c) for t, c, _ in vals}),
+        )
     return out
 
 
 def test_seed_range():
     """configs/hrc/collection.yaml splits.test (03/TTr-HL #4), read without the simulator."""
     import yaml
+
     lo, hi = yaml.safe_load((ROOT / 'configs/hrc/collection.yaml').read_text())['splits']['test']
     return int(lo), int(hi)
 
 
-test_seed_range.__test__ = False        # not a pytest test
+test_seed_range.__test__ = False  # not a pytest test
 
 
 def check_selection(rows, seed_range=None) -> list[str]:
     """12/QĐ-KT E29: a run used for SELECTION (checkpoint / execution horizon / threshold) must not contain final-test
     seeds; returns the offending (run, task, variant, seed)."""
     lo, hi = seed_range or test_seed_range()
-    return [f"{r.get('run')} {r['task']}/{r['variant']} seed {r['seed']} is a test seed ({lo}-{hi})"
-            for r in rows if r.get('seed') is not None and lo <= int(r['seed']) <= hi]
+    return [
+        f"{r.get('run')} {r['task']}/{r['variant']} seed {r['seed']} is a test seed ({lo}-{hi})"
+        for r in rows
+        if r.get('seed') is not None and lo <= int(r['seed']) <= hi
+    ]
 
 
 def check_paired_set(rows_by_run: dict, models=('m0', 'm1_noh', 'm1')) -> tuple[dict, list[str]]:
@@ -726,8 +913,10 @@ def check_paired_set(rows_by_run: dict, models=('m0', 'm1_noh', 'm1')) -> tuple[
                 continue
             slot = by_n.setdefault(ns.pop(), {})
             if rows[0]['model'] in slot:
-                probs.append(f"n_action_steps {rows[0]['n_action_steps']}: two runs of {rows[0]['model']} "
-                             f"({slot[rows[0]['model']]}, {run}); pass one")
+                probs.append(
+                    f"n_action_steps {rows[0]['n_action_steps']}: two runs of {rows[0]['model']} "
+                    f"({slot[rows[0]['model']]}, {run}); pass one"
+                )
             slot[rows[0]['model']] = run
     if not by_n:
         probs.append(f'no run of {list(models)}')
