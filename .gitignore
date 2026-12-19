@@ -29,6 +29,7 @@ scripts/__init__.py
 # Documentation: only the user guides below are published
 docs/*
 !docs/references.md
+!docs/ARCHITECTURE.md
 !docs/HUONG_DAN_KIEM_TRA.md
 !docs/hrc/
 docs/hrc/*

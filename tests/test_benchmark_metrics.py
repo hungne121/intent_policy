@@ -54,6 +54,7 @@ def diag(r):
 
 
 # --------------------------------------------------------------------------------- slide-10 consistency
+@pytest.mark.skipif(not QD10.exists(), reason='internal decision record, not published')
 def test_slide10_table_matches_decision_verbatim():
     text = QD10.read_text()
     blocks = re.split(r'\n\*\*(\d)\. ', text)[1:]

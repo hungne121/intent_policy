@@ -12,6 +12,9 @@ forecast in the right way:
 
 The benchmark has 9 tasks in 3 interaction roles: instructor (I1–I3), collaborator (C1–C3) and co-worker (W1–W3).
 
+What each part of the code does, the data interfaces, and what to replace for a real robot or another forecaster:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 Vietnamese documentation: [docs/README_vi.md](docs/README_vi.md), test and demo guide
 [docs/HUONG_DAN_KIEM_TRA.md](docs/HUONG_DAN_KIEM_TRA.md).
 
