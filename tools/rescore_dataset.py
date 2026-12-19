@@ -89,7 +89,8 @@ def rescore(meta, act, tcp_rec):
     if rec is not None:
         row.update(success=rec['success'], failure_state=rec.get('failure_state'), failure_reason=rec.get('failure_reason'),
                    grade=rec.get('grade'), grade_reasons=rec.get('grade_reasons'), observable_violations=rec.get('observable_violations'),
-                   ticks=rec.get('ticks'), rules_version=rec.get('rules_version'))
+                   ticks=rec.get('ticks'), rules_version=rec.get('rules_version'),
+                   ct_s=rec.get('ct_s'), duration_s=rec.get('duration_s'), metrics=rec.get('metrics'), fluency=rec.get('fluency'))   # 14/12: expert timing
     return row
 
 

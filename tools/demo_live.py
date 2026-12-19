@@ -40,6 +40,8 @@ def main():
     p.add_argument('--speed', type=float, default=1.0, help='1.0 = real time (20 Hz); the policy may be slower on a laptop')
     p.add_argument('--device', default=None)
     p.add_argument('--smoke', action='store_true', help='test only: no window, start at once, one episode')
+    p.add_argument('--camera', default='front_oblique', help="viewer opens on this scene camera (configs/hrc/collection.yaml); 'free' = MuJoCo default")
+    p.add_argument('--autostart', action='store_true', help='window shown, start after 2 s without a key, one episode, close 3 s after the end')
     a = p.parse_args()
 
     import torch
@@ -68,8 +70,15 @@ def main():
     while True:
         obs, _ = env.reset(seed=seed, options=opts())      # each episode builds its own scene (layout) -> its own viewer
         viewer = _NoViewer() if a.smoke else mujoco.viewer.launch_passive(env.ep.m, env.ep.d, key_callback=on_key)
+        if not a.smoke and a.camera != 'free':           # open on a scene camera, not behind the person; ESC in the viewer frees it
+            cid = mujoco.mj_name2id(env.ep.m, mujoco.mjtObj.mjOBJ_CAMERA, a.camera)
+            if cid >= 0:
+                with viewer.lock():
+                    viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED; viewer.cam.fixedcamid = cid
         if a.smoke:
             keys.put('space')
+        if a.autostart:
+            threading.Timer(2.0, lambda: keys.put('space')).start()
         print(f'\n[{a.task} {a.variant} {a.group} seed {seed}] scene ready - press SPACE (viewer) or ENTER (terminal) to start, Q to quit')
         cmd = None
         while viewer.is_running() and cmd is None:
@@ -108,6 +117,11 @@ def main():
                   f"Rsp {None if tt is None or tp is None else round(tp - tt, 2)} s")
         if a.smoke:
             break
+        if a.autostart:
+            t_end = time.time() + 3.0
+            while viewer.is_running() and time.time() < t_end:
+                viewer.sync(); time.sleep(0.03)
+            viewer.close(); break
         print('SPACE / ENTER = next seed, Q = quit')
         cmd = None
         while viewer.is_running() and cmd is None:

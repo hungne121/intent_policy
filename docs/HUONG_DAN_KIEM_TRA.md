@@ -55,3 +55,30 @@ Các mô hình nằm ở `outputs/official/models/`, khai báo trong `configs/de
 | `ablation_std_1213/` | Ablation 7 nhánh (đang chạy, 13/12) |
 
 Dữ liệu train đầy đủ (train_set_full) ở Kaggle `ddhung884/hrc-ds10-train-set-full`.
+
+## Kiểm tra demo 9 task (14/12/2026 03:25)
+
+Chạy `tools.demo_live --smoke` với mô hình `ours` (IA-ACT R3A), policy trên CPU vì CUDA lỗi sau khi laptop ngủ. Cả 9 task chạy hết, không lỗi.
+
+Seed mặc định 300900:
+- 8/9 task thành công.
+- W3 hết giờ.
+- C2 thành công nhưng chấm hạng C (robot chạm người).
+
+Seed nên dùng khi demo (đều thành công, hạng A):
+
+| Task | Seed | CT (s) |
+|---|---|---|
+| I1 | 300900 | 9,3 |
+| I2 | 300900 | 7,55 |
+| I3 | 300900 | 10,2 |
+| C1 | 300900 | 27,25 |
+| C2 | **300901** | 38,45 |
+| C3 | 300900 | 20,6 |
+| W1 | 300900 | 29,1 |
+| W2 | 300900 | 26,9 |
+| W3 | **300903** | 18,8 |
+
+Ví dụ: `./run.sh -m tools.demo_live --task W3 --seed 300903`.
+
+Nếu `torch.cuda.is_available()` báo False, khởi động lại máy, hoặc thêm `--device cpu`. Trên CPU, policy vẫn chạy kịp thời gian thực.
